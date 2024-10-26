@@ -19,6 +19,8 @@
 #include "./config.h"
 #include "./memlib.h"
 
+
+
 // The following routines manipulate the range list, which keeps
 // track of the extent of every allocated block payload. We use the
 // range list to detect any overlapping allocated blocks.
@@ -29,39 +31,82 @@
 // we create a range struct for this block and add it to the range list.
 static int add_range(const malloc_impl_t* impl, range_t** ranges, char* lo,
                      int size, int tracenum, int opnum) {
-  //  char *hi = lo + size - 1;
-  //  range_t *p = NULL;
+  char *hi = lo + size - 1;
+  // we do checks on just this singular block?
 
   // You can use this as a buffer for writing messages with sprintf.
-  // char msg[MAXLINE];
+  char msg[MAXLINE];
 
   assert(size > 0);
 
-  // Payload addresses must be R_ALIGNMENT-byte aligned
-  // TODO(project3): YOUR CODE HERE
+  // Payload addresses must be R_ALIGNMENT-byte aligned; 
+  // TODO: does right address also need to be aligned?
+  if (!IS_ALIGNED(lo)) {
+    sprintf(msg, "Ranges are not R_ALIGNMENT-byte aligned!");
+    return 0; // failiure
+  }
 
   // The payload must lie within the extent of the heap
-  // TODO(project3): YOUR CODE HERE
+  // lo and hi are inclusive
+  if (lo < (char*) mem_heap_lo() || hi > (char*) mem_heap_hi()) {
+    sprintf(msg, "Payload does not lie within the heap!");
+    return 0; // failiure
+  }
 
   // The payload must not overlap any other payloads
-  // TODO(project3): YOUR CODE HERE
+  // iterate over payloads to look for overlap
+  range_t *existing_range = *ranges;
+  while (existing_range != NULL) {
+    if (!(hi < existing_range->lo || lo > existing_range->hi)) {
+      sprintf(msg, "Payload overlaps existing payload!");
+      return 0; // failiure
+    }
+    existing_range = existing_range->next;
+  }
 
   // Everything looks OK, so remember the extent of this block by creating a
   // range struct and adding it the range list.
-  // TODO(project3):  YOUR CODE HERE
+  printf("adding\n");
+  range_t *new_block = malloc(sizeof(range_t));
+  new_block->hi = hi;
+  new_block->lo = lo;
+  new_block->next = *ranges;
+  *ranges = new_block; // double pointer lets us directly modify the head of the list
+  printf("added\n");
 
   return 1;
 }
 
 // remove_range - Free the range record of block whose payload starts at lo
 static void remove_range(range_t** ranges, char* lo) {
-  //  range_t *p = NULL;
-  //  range_t **prevpp = ranges;
+  range_t* current_range = *ranges;
+  range_t **prevpp = ranges;
 
   // Iterate the linked list until you find the range with a matching lo
   // payload and remove it.  Remember to properly handle the case where the
   // payload is in the first node, and to free the node after unlinking it.
-  // TODO(project3): YOUR CODE HERE
+
+  // remove head
+  if (current_range != NULL && current_range->lo == lo) {
+    *ranges = current_range->next;
+    printf("freeing\n");
+    free(current_range);
+    printf("freed\n");
+    return;
+  }
+
+  // iterate to find correct block
+  while (current_range != NULL) {
+    if (current_range->lo == lo) {
+      *prevpp = current_range->next;
+      printf("freeing\n");
+      free(current_range);
+      printf("freed\n");
+      return;
+    }
+    current_range = current_range->next;
+    prevpp = &current_range->next; // pointer to the next pointer
+  }
 }
 
 // clear_ranges - free all of the range records for a trace
@@ -119,7 +164,9 @@ int eval_mm_valid(const malloc_impl_t* impl, trace_t* trace, int tracenum) {
 
         // Fill the allocated region with some unique data that you can check
         // for if the region is copied via realloc.
+
         // TODO(project3): YOUR CODE HERE
+        memset(p, 'X', size);
 
         // Remember region
         trace->blocks[index] = p;
@@ -150,7 +197,14 @@ int eval_mm_valid(const malloc_impl_t* impl, trace_t* trace, int tracenum) {
         if (size < oldsize) {
           oldsize = size;
         }
+
         // TODO(project3): YOUR CODE HERE
+        for (size_t i = 0; i < size; i++) {
+          if (newp[i] != 'X') {
+            malloc_error(tracenum, i, "realloc altered original data!");
+            return 0;
+          }
+        }
 
         // Remember region
         trace->blocks[index] = newp;
