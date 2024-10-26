@@ -19,8 +19,6 @@
 #include "./config.h"
 #include "./memlib.h"
 
-
-
 // The following routines manipulate the range list, which keeps
 // track of the extent of every allocated block payload. We use the
 // range list to detect any overlapping allocated blocks.
@@ -31,94 +29,83 @@
 // we create a range struct for this block and add it to the range list.
 static int add_range(const malloc_impl_t* impl, range_t** ranges, char* lo,
                      int size, int tracenum, int opnum) {
+  assert(size > 0);
   char *hi = lo + size - 1;
-  // we do checks on just this singular block?
-
   // You can use this as a buffer for writing messages with sprintf.
   char msg[MAXLINE];
 
-  assert(size > 0);
-
-  // Payload addresses must be R_ALIGNMENT-byte aligned; 
-  // TODO: does right address also need to be aligned?
+  // Payload addresses must be R_ALIGNMENT-byte aligned
   if (!IS_ALIGNED(lo)) {
-    sprintf(msg, "Ranges are not R_ALIGNMENT-byte aligned!");
-    // printf("%s\n", msg);
-    return 0; // failiure
+    sprintf(msg, "Allocated range is not R_ALIGNMENT-byte aligned.");
+    malloc_error(tracenum, opnum, msg);
+    return 0;
   }
 
   // The payload must lie within the extent of the heap
-  // lo and hi are inclusive
-  if (lo < (char*) mem_heap_lo() || hi > (char*) mem_heap_hi()) {
-    sprintf(msg, "Payload does not lie within the heap!");
-    // printf("%s\n", msg);
-    return 0; // failiure
+  if (lo < (char*) mem_heap_lo() || (char*) mem_heap_hi() < hi) {
+    sprintf(msg, "Allocated range is not within the heap boundaries.");
+    malloc_error(tracenum, opnum, msg);
+    return 0;
   }
 
   // The payload must not overlap any other payloads
-  // iterate over payloads to look for overlap
-  range_t *existing_range = *ranges;
-  while (existing_range != NULL) {
-    if (!(hi < existing_range->lo || lo > existing_range->hi)) {
-      sprintf(msg, "Payload overlaps existing payload!");
-      // printf("%s\n", msg);
-      return 0; // failiure
+  for (range_t *range = *ranges; range != NULL; range = range->next) {
+    if (!(range->hi < lo || hi < range->lo)) {
+      sprintf(msg, "Allocated range overlaps an existing range.");
+      malloc_error(tracenum, opnum, msg);
+      return 0;
     }
-    existing_range = existing_range->next;
   }
 
   // Everything looks OK, so remember the extent of this block by creating a
   // range struct and adding it the range list.
-  range_t *new_block = malloc(sizeof(range_t)); // TODO: change to use impl malloc?
-  new_block->hi = hi;
-  new_block->lo = lo;
-  new_block->next = *ranges;
-  *ranges = new_block; // double pointer lets us directly modify the head of the list
-
+  range_t *allocated_range = malloc(sizeof(range_t));
+  allocated_range->lo = lo;
+  allocated_range->hi = hi;
+  allocated_range->next = *ranges;
+  *ranges = allocated_range;
   return 1;
 }
 
 // remove_range - Free the range record of block whose payload starts at lo
 static void remove_range(range_t** ranges, char* lo) {
   if (ranges == NULL || *ranges == NULL) {
-    return; // Nothing to remove if ranges or *ranges is NULL
-  }
-
-  range_t* current_range = *ranges;
-  range_t **prevpp = ranges;
-
-  // Iterate the linked list until you find the range with a matching lo
-  // payload and remove it.  Remember to properly handle the case where the
-  // payload is in the first node, and to free the node after unlinking it.
-
-  // remove head
-  if (current_range != NULL && current_range->lo == lo) {
-    *ranges = current_range->next;
-    free(current_range);
     return;
   }
 
-  // iterate to find correct block
-  while (current_range != NULL) {
-    if (current_range->lo == lo) {
-      *prevpp = current_range->next;
-      free(current_range);
+  range_t *current = *ranges;
+  // Iterate the linked list until you find the range with a matching lo
+  // payload and remove it.  Remember to properly handle the case where the
+  // payload is in the first node, and to free the node after unlinking it.
+  if (current != NULL && current->lo == lo) {
+    *ranges = current->next;
+    free(current);
+    return;
+  }
+
+  range_t *previous = current;
+  current = current->next;
+  while (current != NULL) {
+    if (current->lo == lo) {
+      previous->next = current->next;
+      free(current);
       return;
     }
-    prevpp = &current_range->next; // pointer to the next pointer
-    current_range = current_range->next;
+    
+    previous = current;
+    current = current->next;
   }
 }
 
 // clear_ranges - free all of the range records for a trace
 static void clear_ranges(range_t** ranges) {
-  range_t* p;
-  range_t* pnext;
-
+  range_t *p;
+  range_t *pnext;
   for (p = *ranges; p != NULL; p = pnext) {
     pnext = p->next;
     free(p);
   }
+
   *ranges = NULL;
 }
 
@@ -128,10 +115,10 @@ int eval_mm_valid(const malloc_impl_t* impl, trace_t* trace, int tracenum) {
   int index = 0;
   int size = 0;
   int oldsize = 0;
-  char* newp = NULL;
-  char* oldp = NULL;
-  char* p = NULL;
-  range_t* ranges = NULL;
+  char *newp = NULL;
+  char *oldp = NULL;
+  char *p = NULL;
+  range_t *ranges = NULL;
 
   // Reset the heap.
   impl->reset_brk();
@@ -146,18 +133,16 @@ int eval_mm_valid(const malloc_impl_t* impl, trace_t* trace, int tracenum) {
   for (i = 0; i < trace->num_ops; i++) {
     index = trace->ops[i].index;
     size = trace->ops[i].size;
-
     switch (trace->ops[i].type) {
-      case ALLOC:  // malloc
-
+      case ALLOC:
         // Call the student's malloc
         if ((p = (char*)impl->malloc(size)) == NULL) {
-          malloc_error(tracenum, i, "impl malloc failed. Returned NULL.");
+          malloc_error(tracenum, i, "impl malloc failed.");
           return 0;
         }
 
         // Test the range of the new block for correctness and add it
-        // to the range list if OK. The block must be  be aligned properly,
+        // to the range list if OK. The block must be aligned properly,
         // and must not overlap any currently allocated block.
         if (add_range(impl, &ranges, p, size, tracenum, i) == 0) {
           return 0;
@@ -165,27 +150,22 @@ int eval_mm_valid(const malloc_impl_t* impl, trace_t* trace, int tracenum) {
 
         // Fill the allocated region with some unique data that you can check
         // for if the region is copied via realloc.
-
-        // TODO(project3): YOUR CODE HERE
         memset(p, 'X', size);
 
         // Remember region
         trace->blocks[index] = p;
         trace->block_sizes[index] = size;
         break;
-
-      case REALLOC:  // realloc
-
+      case REALLOC:
         // Call the student's realloc
         oldp = trace->blocks[index];
         if ((newp = (char*)impl->realloc(oldp, size)) == NULL) {
-          malloc_error(tracenum, i, "impl realloc failed. Returned NULL");
+          malloc_error(tracenum, i, "impl realloc failed.");
           return 0;
         }
 
         // Remove the old region from the range list
         remove_range(&ranges, oldp);
-
         // Check new block for correctness and add it to range list
         if (add_range(impl, &ranges, newp, size, tracenum, i) == 0) {
           return 0;
@@ -199,37 +179,26 @@ int eval_mm_valid(const malloc_impl_t* impl, trace_t* trace, int tracenum) {
           oldsize = size;
         }
 
-        // TODO(project3): YOUR CODE HERE
-        // check oldsize data is copied over correctly
-        for (size_t i = 0; i < oldsize; i++) {
-          // printf("%d", newp[i]);
+        for (size_t byte_i = 0; byte_i < oldsize; byte_i++) {
           if (newp[i] != 'X') {
-            // can test correctness by memsetting one byte less than expected
-            malloc_error(tracenum, i, "realloc altered original data!");
+            malloc_error(tracenum, i, "realloc operation did not preserve original data.");
             return 0;
           }
         }
 
-        // fill with data again
-        memset(newp + oldsize, 'X', size - oldsize);
-
+        memset(newp, 'X', trace->block_sizes[index]);
         // Remember region
         trace->blocks[index] = newp;
         trace->block_sizes[index] = size;
         break;
-
-      case FREE:  // free
-
+      case FREE:
         // Remove region from list and call student's free function
         p = trace->blocks[index];
         remove_range(&ranges, p);
         impl->free(p);
         break;
-
-      case WRITE:  // write
-
+      case WRITE:
         break;
-
       default:
         app_error("Nonexistent request type in eval_mm_valid");
     }
