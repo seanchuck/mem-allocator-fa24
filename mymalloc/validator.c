@@ -43,6 +43,7 @@ static int add_range(const malloc_impl_t* impl, range_t** ranges, char* lo,
   // TODO: does right address also need to be aligned?
   if (!IS_ALIGNED(lo)) {
     sprintf(msg, "Ranges are not R_ALIGNMENT-byte aligned!");
+    // printf("%s\n", msg);
     return 0; // failiure
   }
 
@@ -50,6 +51,7 @@ static int add_range(const malloc_impl_t* impl, range_t** ranges, char* lo,
   // lo and hi are inclusive
   if (lo < (char*) mem_heap_lo() || hi > (char*) mem_heap_hi()) {
     sprintf(msg, "Payload does not lie within the heap!");
+    // printf("%s\n", msg);
     return 0; // failiure
   }
 
@@ -59,6 +61,7 @@ static int add_range(const malloc_impl_t* impl, range_t** ranges, char* lo,
   while (existing_range != NULL) {
     if (!(hi < existing_range->lo || lo > existing_range->hi)) {
       sprintf(msg, "Payload overlaps existing payload!");
+      // printf("%s\n", msg);
       return 0; // failiure
     }
     existing_range = existing_range->next;
@@ -66,7 +69,7 @@ static int add_range(const malloc_impl_t* impl, range_t** ranges, char* lo,
 
   // Everything looks OK, so remember the extent of this block by creating a
   // range struct and adding it the range list.
-  range_t *new_block = malloc(sizeof(range_t));
+  range_t *new_block = malloc(sizeof(range_t)); // TODO: change to use impl malloc?
   new_block->hi = hi;
   new_block->lo = lo;
   new_block->next = *ranges;
@@ -149,7 +152,7 @@ int eval_mm_valid(const malloc_impl_t* impl, trace_t* trace, int tracenum) {
 
         // Call the student's malloc
         if ((p = (char*)impl->malloc(size)) == NULL) {
-          malloc_error(tracenum, i, "impl malloc failed.");
+          malloc_error(tracenum, i, "impl malloc failed. Returned NULL.");
           return 0;
         }
 
@@ -176,7 +179,7 @@ int eval_mm_valid(const malloc_impl_t* impl, trace_t* trace, int tracenum) {
         // Call the student's realloc
         oldp = trace->blocks[index];
         if ((newp = (char*)impl->realloc(oldp, size)) == NULL) {
-          malloc_error(tracenum, i, "impl realloc failed.");
+          malloc_error(tracenum, i, "impl realloc failed. Returned NULL");
           return 0;
         }
 
@@ -201,13 +204,14 @@ int eval_mm_valid(const malloc_impl_t* impl, trace_t* trace, int tracenum) {
         for (size_t i = 0; i < oldsize; i++) {
           // printf("%d", newp[i]);
           if (newp[i] != 'X') {
+            // can test correctness by memsetting one byte less than expected
             malloc_error(tracenum, i, "realloc altered original data!");
             return 0;
           }
         }
 
         // fill with data again
-        memset(newp, 'X', size);
+        memset(newp + oldsize, 'X', size - oldsize);
 
         // Remember region
         trace->blocks[index] = newp;
