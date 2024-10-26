@@ -66,19 +66,21 @@ static int add_range(const malloc_impl_t* impl, range_t** ranges, char* lo,
 
   // Everything looks OK, so remember the extent of this block by creating a
   // range struct and adding it the range list.
-  printf("adding\n");
   range_t *new_block = malloc(sizeof(range_t));
   new_block->hi = hi;
   new_block->lo = lo;
   new_block->next = *ranges;
   *ranges = new_block; // double pointer lets us directly modify the head of the list
-  printf("added\n");
 
   return 1;
 }
 
 // remove_range - Free the range record of block whose payload starts at lo
 static void remove_range(range_t** ranges, char* lo) {
+  if (ranges == NULL || *ranges == NULL) {
+    return; // Nothing to remove if ranges or *ranges is NULL
+  }
+
   range_t* current_range = *ranges;
   range_t **prevpp = ranges;
 
@@ -89,9 +91,7 @@ static void remove_range(range_t** ranges, char* lo) {
   // remove head
   if (current_range != NULL && current_range->lo == lo) {
     *ranges = current_range->next;
-    printf("freeing\n");
     free(current_range);
-    printf("freed\n");
     return;
   }
 
@@ -99,13 +99,11 @@ static void remove_range(range_t** ranges, char* lo) {
   while (current_range != NULL) {
     if (current_range->lo == lo) {
       *prevpp = current_range->next;
-      printf("freeing\n");
       free(current_range);
-      printf("freed\n");
       return;
     }
-    current_range = current_range->next;
     prevpp = &current_range->next; // pointer to the next pointer
+    current_range = current_range->next;
   }
 }
 
@@ -199,12 +197,17 @@ int eval_mm_valid(const malloc_impl_t* impl, trace_t* trace, int tracenum) {
         }
 
         // TODO(project3): YOUR CODE HERE
-        for (size_t i = 0; i < size; i++) {
+        // check oldsize data is copied over correctly
+        for (size_t i = 0; i < oldsize; i++) {
+          // printf("%d", newp[i]);
           if (newp[i] != 'X') {
             malloc_error(tracenum, i, "realloc altered original data!");
             return 0;
           }
         }
+
+        // fill with data again
+        memset(newp, 'X', size);
 
         // Remember region
         trace->blocks[index] = newp;
