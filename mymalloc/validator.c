@@ -137,7 +137,7 @@ int eval_mm_valid(const malloc_impl_t* impl, trace_t* trace, int tracenum) {
       case ALLOC:
         // Call the student's malloc
         if ((p = (char*)impl->malloc(size)) == NULL) {
-          malloc_error(tracenum, i, "impl malloc failed.");
+          malloc_error(tracenum, i, "impl malloc failed. returned NULL");
           return 0;
         }
 
@@ -160,7 +160,7 @@ int eval_mm_valid(const malloc_impl_t* impl, trace_t* trace, int tracenum) {
         // Call the student's realloc
         oldp = trace->blocks[index];
         if ((newp = (char*)impl->realloc(oldp, size)) == NULL) {
-          malloc_error(tracenum, i, "impl realloc failed.");
+          malloc_error(tracenum, i, "impl realloc failed. returned NULL");
           return 0;
         }
 
@@ -186,7 +186,8 @@ int eval_mm_valid(const malloc_impl_t* impl, trace_t* trace, int tracenum) {
           }
         }
 
-        memset(newp, 'X', trace->block_sizes[index]);
+        memset(newp, 'X', size);
+
         // Remember region
         trace->blocks[index] = newp;
         trace->block_sizes[index] = size;
