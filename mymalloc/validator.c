@@ -180,7 +180,7 @@ int eval_mm_valid(const malloc_impl_t* impl, trace_t* trace, int tracenum) {
         }
 
         for (size_t byte_i = 0; byte_i < oldsize; byte_i++) {
-          if (newp[i] != 'X') {
+          if (newp[byte_i] != 'X') {
             malloc_error(tracenum, i, "realloc operation did not preserve original data.");
             return 0;
           }
