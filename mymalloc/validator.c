@@ -72,28 +72,22 @@ static void remove_range(range_t** ranges, char* lo) {
   if (ranges == NULL || *ranges == NULL) {
     return;
   }
-
+  
   range_t *current = *ranges;
-  // Iterate the linked list until you find the range with a matching lo
-  // payload and remove it.  Remember to properly handle the case where the
-  // payload is in the first node, and to free the node after unlinking it.
-  if (current != NULL && current->lo == lo) {
-    *ranges = current->next;
-    free(current);
-    return;
-  }
-
-  range_t *previous = current;
-  current = current->next;
-  while (current != NULL) {
+  range_t *previous = NULL;
+  for (; current != NULL; current = current->next) {
     if (current->lo == lo) {
-      previous->next = current->next;
+      if (previous == NULL) {
+        *ranges = current->next;
+      } else {
+        previous->next = current->next;
+      }
+
       free(current);
       return;
     }
-    
+
     previous = current;
-    current = current->next;
   }
 }
 
