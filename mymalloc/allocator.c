@@ -43,20 +43,18 @@ header_t *head;
 // block points to either the beginning of the next block, or the end of the
 // heap.
 int my_check() {
-  char* p;
   char* lo = (char*)mem_heap_lo();
   char* hi = (char*)mem_heap_hi() + 1;
-  size_t size = 0;
-
-  p = lo;
-  while (lo <= p && p < hi) {
-    size = ALIGN(*(size_t*)p + SIZE_T_SIZE);
-    p += size;
+  char* ptr = lo;
+  while (lo <= ptr && ptr < hi) {
+    size_t block_size = ALIGN(HEADER_SIZE + ((header_t*) ptr)->size);
+    ptr += block_size;
   }
 
-  if (p != hi) {
-    printf("Bad headers did not end at heap_hi!\n");
-    printf("heap_lo: %p, heap_hi: %p, size: %lu, p: %p\n", lo, hi, size, p);
+  if (ptr != hi) {
+    printf("Issue with block headers detected. Allocated blocks do not neatly fill up heap.\n");
+    printf("Heap Address Space: %p - %p\n", lo, hi);
+    printf("Allocator Address End: %p\n", ptr);
     return -1;
   }
 
@@ -86,7 +84,6 @@ void* my_malloc(size_t size) {
     header_t **update_ptr = previous != NULL ? &previous->next : &head;
     *update_ptr = current->next;
     header_t *hdr = current;
-    hdr->size = size;
     hdr->next = NULL;
     return (void*)((char*) current + HEADER_SIZE);
   }
