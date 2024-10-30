@@ -30,6 +30,10 @@
 #include "./allocator_interface.h"
 #include "./memlib.h"
 
+// Note: Max allocation request can fit in 2^31 but including size of headers
+//       (>= 8 bytes) would require a 2^32 bin. Thus, 32 + 1 = 33 bins.
+#define FREED_BINS 33
+
 typedef struct header_t {
   size_t size;
   struct header_t *next;
@@ -37,7 +41,7 @@ typedef struct header_t {
 
 #define HEADER_SIZE ALIGN(sizeof(header_t))
 
-header_t *head;
+header_t *freed[FREED_BINS];
 
 // check - This checks our invariant that the size_t header before every
 // block points to either the beginning of the next block, or the end of the
@@ -65,27 +69,32 @@ int my_check() {
 // calls are made.  Since this is a very simple implementation, we just
 // return success.
 int my_init() {
-  head = NULL;
+  for (int i = 0; i < FREED_BINS; i++) {
+    freed[i] = NULL;
+  }
+
   return 0;
 }
 
 //  malloc - Allocate a block by incrementing the brk pointer.
 //  Always allocate a block whose size is a multiple of the alignment.
 void* my_malloc(size_t size) {
-  int aligned_size = ALIGN(HEADER_SIZE + size);
-  header_t *current = head;
-  header_t *previous = NULL;
-  while (current != NULL && current->size < aligned_size) {
-    previous = current;
-    current = current->next;
+  if (size == 0) {
+    return NULL;
   }
 
-  if (current != NULL) {
-    header_t **update_ptr = previous != NULL ? &previous->next : &head;
-    *update_ptr = current->next;
-    header_t *hdr = current;
-    hdr->next = NULL;
-    return (void*)((char*) current + HEADER_SIZE);
+  int aligned_size = ALIGN(HEADER_SIZE + size);
+  int bucket_idx = (31 - __builtin_clz(aligned_size)) + 1;
+  while (bucket_idx < FREED_BINS) {
+    header_t *freed_block = freed[bucket_idx];
+    if (freed_block != NULL) {
+      header_t *ptr = freed_block;
+      freed_block = freed_block->next;
+      ptr->next = NULL;
+      return (void*)((char*) ptr + HEADER_SIZE);
+    }
+
+    bucket_idx++;
   }
 
   void *ptr = mem_sbrk(aligned_size);
@@ -102,6 +111,9 @@ void* my_malloc(size_t size) {
 // free - Freeing a block does nothing.
 void my_free(void *ptr) {
   header_t *hdr = (void*)((char*) ptr - HEADER_SIZE);
+  int aligned_size = ALIGN(HEADER_SIZE + hdr->size);
+  int bucket_idx = (31 - __builtin_clz(aligned_size)) + 1;
+  header_t *head = freed[bucket_idx];
   if (head != NULL) {
     hdr->next = head;
   }
