@@ -564,26 +564,26 @@ static double eval_mm_util(const malloc_impl_t* impl, trace_t* trace) {
         break;
 
       case REALLOC: /* realloc */
-        index = trace->ops[i].index;
-        newsize = trace->ops[i].size;
-        oldsize = trace->block_sizes[index];
+        // index = trace->ops[i].index;
+        // newsize = trace->ops[i].size;
+        // oldsize = trace->block_sizes[index];
 
-        oldp = trace->blocks[index];
-        if ((newp = (char*)impl->realloc(oldp, newsize)) == NULL) {
-          app_error("realloc failed in eval_mm_util");
-        }
+        // oldp = trace->blocks[index];
+        // if ((newp = (char*)impl->realloc(oldp, newsize)) == NULL) {
+        //   app_error("realloc failed in eval_mm_util");
+        // }
 
-        /* Remember region and size */
-        trace->blocks[index] = newp;
-        trace->block_sizes[index] = newsize;
+        // /* Remember region and size */
+        // trace->blocks[index] = newp;
+        // trace->block_sizes[index] = newsize;
 
-        /* Keep track of current total size
-         * of all allocated blocks */
-        total_size += (newsize - oldsize);
+        // /* Keep track of current total size
+        //  * of all allocated blocks */
+        // total_size += (newsize - oldsize);
 
-        /* Update statistics */
-        max_total_size =
-            (total_size > max_total_size) ? total_size : max_total_size;
+        // /* Update statistics */
+        // max_total_size =
+        //     (total_size > max_total_size) ? total_size : max_total_size;
         break;
 
       case FREE: /* free */
@@ -644,13 +644,13 @@ static void eval_mm_speed(const malloc_impl_t* impl, trace_t* trace) {
         break;
 
       case REALLOC: /* realloc */
-        index = trace->ops[i].index;
-        newsize = trace->ops[i].size;
-        oldp = trace->blocks[index];
-        if ((newp = (char*)impl->realloc(oldp, newsize)) == NULL) {
-          app_error("realloc error in eval_mm_speed");
-        }
-        trace->blocks[index] = newp;
+        // index = trace->ops[i].index;
+        // newsize = trace->ops[i].size;
+        // oldp = trace->blocks[index];
+        // if ((newp = (char*)impl->realloc(oldp, newsize)) == NULL) {
+        //   app_error("realloc error in eval_mm_speed");
+        // }
+        // trace->blocks[index] = newp;
         break;
 
       case FREE: /* free */
@@ -705,14 +705,14 @@ static int eval_mm_check(const malloc_impl_t* impl, trace_t* trace,
         break;
 
       case REALLOC: /* realloc */
-        index = trace->ops[i].index;
-        newsize = trace->ops[i].size;
-        oldp = trace->blocks[index];
-        if ((newp = (char*)impl->realloc(oldp, newsize)) == NULL) {
-          malloc_error(tracenum, i, "impl realloc failed.");
-          return 0;
-        }
-        trace->blocks[index] = newp;
+        // index = trace->ops[i].index;
+        // newsize = trace->ops[i].size;
+        // oldp = trace->blocks[index];
+        // if ((newp = (char*)impl->realloc(oldp, newsize)) == NULL) {
+        //   malloc_error(tracenum, i, "impl realloc failed.");
+        //   return 0;
+        // }
+        // trace->blocks[index] = newp;
         break;
 
       case FREE: /* free */

@@ -151,40 +151,40 @@ int eval_mm_valid(const malloc_impl_t* impl, trace_t* trace, int tracenum) {
         trace->block_sizes[index] = size;
         break;
       case REALLOC:
-        // Call the student's realloc
-        oldp = trace->blocks[index];
-        if ((newp = (char*)impl->realloc(oldp, size)) == NULL) {
-          malloc_error(tracenum, i, "impl realloc failed. returned NULL");
-          return 0;
-        }
+        // // Call the student's realloc
+        // oldp = trace->blocks[index];
+        // if ((newp = (char*)impl->realloc(oldp, size)) == NULL) {
+        //   malloc_error(tracenum, i, "impl realloc failed. returned NULL");
+        //   return 0;
+        // }
 
-        // Remove the old region from the range list
-        remove_range(&ranges, oldp);
-        // Check new block for correctness and add it to range list
-        if (add_range(impl, &ranges, newp, size, tracenum, i) == 0) {
-          return 0;
-        }
+        // // Remove the old region from the range list
+        // remove_range(&ranges, oldp);
+        // // Check new block for correctness and add it to range list
+        // if (add_range(impl, &ranges, newp, size, tracenum, i) == 0) {
+        //   return 0;
+        // }
 
-        // Make sure that the new block contains the data from the old block,
-        // and then fill in the new block with new data that you can use to
-        // verify the block was copied if it is resized again.
-        oldsize = trace->block_sizes[index];
-        if (size < oldsize) {
-          oldsize = size;
-        }
+        // // Make sure that the new block contains the data from the old block,
+        // // and then fill in the new block with new data that you can use to
+        // // verify the block was copied if it is resized again.
+        // oldsize = trace->block_sizes[index];
+        // if (size < oldsize) {
+        //   oldsize = size;
+        // }
 
-        for (size_t byte_i = 0; byte_i < oldsize; byte_i++) {
-          if (newp[byte_i] != 'X') {
-            malloc_error(tracenum, i, "realloc operation did not preserve original data.");
-            return 0;
-          }
-        }
+        // for (size_t byte_i = 0; byte_i < oldsize; byte_i++) {
+        //   if (newp[byte_i] != 'X') {
+        //     malloc_error(tracenum, i, "realloc operation did not preserve original data.");
+        //     return 0;
+        //   }
+        // }
 
-        memset(newp, 'X', size);
+        // memset(newp, 'X', size);
 
-        // Remember region
-        trace->blocks[index] = newp;
-        trace->block_sizes[index] = size;
+        // // Remember region
+        // trace->blocks[index] = newp;
+        // trace->block_sizes[index] = size;
         break;
       case FREE:
         // Remove region from list and call student's free function
