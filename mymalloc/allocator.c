@@ -31,27 +31,30 @@
 #include "./memlib.h"
 
 // Note: Max allocation request can fit in 2^31 but including size of headers
-//       (>= 8 bytes) would require a 2^32 bin. Thus, 32 + 1 = 33 bins.
-#define FREED_BINS 33
+//       (>= 8 bytes) would require a 2^32 bin. Thus, 32 + 1  = 33 bins. (1 for 2^0)
+#define NUM_BINS 33
 
+// Header type defining a node in a freelist.
 typedef struct header_t {
   size_t size;
   struct header_t *next;
 } header_t;
 
-#define HEADER_SIZE ALIGN(sizeof(header_t))
+#define HEADER_T_SIZE ALIGN(sizeof(header_t))
 
-header_t *freed[FREED_BINS];
+// Our "binned" free list
+header_t *binned_freelist[NUM_BINS];
 
 // check - This checks our invariant that the size_t header before every
 // block points to either the beginning of the next block, or the end of the
 // heap.
 int my_check() {
+  // TODO: CHECK INVARIANTS
   char* lo = (char*)mem_heap_lo();
   char* hi = (char*)mem_heap_hi() + 1;
   char* ptr = lo;
   while (lo <= ptr && ptr < hi) {
-    size_t block_size = ALIGN(HEADER_SIZE + ((header_t*) ptr)->size);
+    size_t block_size = ALIGN(HEADER_T_SIZE + ((header_t*) ptr)->size);
     ptr += block_size;
   }
 
@@ -65,83 +68,126 @@ int my_check() {
   return 0;
 }
 
+
 // init - Initialize the malloc package.  Called once before any other
-// calls are made.  Since this is a very simple implementation, we just
-// return success.
+// calls are made. Returns 0 on success; 1 on failiure
 int my_init() {
-  for (int i = 0; i < FREED_BINS; i++) {
-    freed[i] = NULL;
+  // empty the bins of our freelist
+  for (int i = 0; i < NUM_BINS; i++) {
+    binned_freelist[i] = NULL;
   }
 
-  return 0;
+  return 0; // indicates success
 }
 
 //  malloc - Allocate a block by incrementing the brk pointer.
 //  Always allocate a block whose size is a multiple of the alignment.
+
+/**
+ * Allocates a block whose size is a always a multiple of the alignment (16 bytes).
+ * 
+ * Attempts, to allocate a block off the existing freelist. If no appropriate blocks exist
+ * allocates a new block by incrementing the brk pointer (increasing the heap size).
+ * 
+ * Returns a pointer to the contiguous block of newly allocated memory at least size bytes long.
+ * Returns a NULL pointer if size is 0 or allocation is unsuccesful.
+ */
 void* my_malloc(size_t size) {
   if (size == 0) {
     return NULL;
   }
 
-  int aligned_size = ALIGN(HEADER_SIZE + size);
-  int bucket_idx = (31 - __builtin_clz(aligned_size)) + 1;
-  while (bucket_idx < FREED_BINS) {
-    header_t *freed_block = freed[bucket_idx];
+  // determine the total size, and bin we need to grab from
+  int aligned_size = ALIGN(HEADER_T_SIZE + size); // 16-byte aligns
+  int bucket_idx = (31 - __builtin_clz(aligned_size)) + 1; // indices 0->32 (clz counts left leading zeros)
+
+  // Grab an appropriately-sized block from the binned freelist
+  while (bucket_idx < NUM_BINS) {
+    header_t *freed_block = binned_freelist[bucket_idx];
+
     if (freed_block != NULL) {
       header_t *ptr = freed_block;
       freed_block = freed_block->next;
       ptr->next = NULL;
-      return (void*)((char*) ptr + HEADER_SIZE);
+      return (void*)((char*) ptr + HEADER_T_SIZE);
     }
 
     bucket_idx++;
   }
 
+  // If no appropriate blocks exist on freelist, allocate by expanding heap
   void *ptr = mem_sbrk(aligned_size);
   if (ptr == (void*) -1) {
     return NULL;
   }
 
+  // Add the header
   header_t *hdr = ptr;
   hdr->size = size;
   hdr->next = NULL;
-  return (void*)((char*) ptr + HEADER_SIZE);
+
+  // Return a pointer to the writable memory (right after header)
+  return (void*)((char*) ptr + HEADER_T_SIZE);
 }
 
-// free - Freeing a block does nothing.
+
+/**
+ * Frees a currently allocated block of memory.
+ * The argument must be a pointer previously allocated by malloc or realloc.
+ */
 void my_free(void *ptr) {
-  header_t *hdr = (void*)((char*) ptr - HEADER_SIZE);
-  int aligned_size = ALIGN(HEADER_SIZE + hdr->size);
-  int bucket_idx = (31 - __builtin_clz(aligned_size)) + 1;
-  header_t *head = freed[bucket_idx];
-  if (head != NULL) {
-    hdr->next = head;
+  // Freeing a NULL pointer has no effect
+  if (ptr == NULL) {
+    return;
   }
 
-  head = hdr;
+  header_t *hdr = (void*)((char*) ptr - HEADER_T_SIZE);
+
+  // determine the total size, and bin we need to grab from
+  int aligned_size = ALIGN(HEADER_T_SIZE + hdr->size);
+  int bucket_idx = (31 - __builtin_clz(aligned_size)) + 1;
+
+  // add the block to the appropriately-sized freelist
+  header_t *bin_head = binned_freelist[bucket_idx];
+  if (bin_head != NULL) {
+    hdr->next = bin_head;
+  }
+
+  bin_head = hdr;
 }
 
 // realloc - Implemented simply in terms of malloc and free
-void* my_realloc(void *ptr, size_t size) {
-  // if (ptr == NULL) {
-  //   return my_malloc(size);
-  // }
+void* my_realloc(void* ptr, size_t size) {
+  if (!ptr) return my_malloc(size);
 
-  // void *newptr = my_malloc(size);
-  // if (NULL == newptr) {
-  //   return NULL;
-  // }
+  void* newptr;
+  size_t copy_size;
 
-  // size_t copy_size = *(size_t*)((uint8_t*) ptr - SIZE_T_SIZE);
-  // if (size < copy_size) {
-  //   copy_size = size;
-  // }
+  // Allocate a new chunk of memory, and fail if that allocation fails.
+  newptr = my_malloc(size);
+  if (NULL == newptr) {
+    return NULL;
+  }
 
-  // memcpy(newptr, ptr, copy_size);
-  // my_free(ptr);
-  // return newptr;
-  
-  // TODO: All code in testing files relating to `case REALLOC` have been commented out.
-  //       Implement realloc and uncomment these files (validator.c, mdriver.c).
-  return ptr;
+  // Get the size of the old block of memory.  Take a peek at my_malloc(),
+  // where we stashed this in the SIZE_T_SIZE bytes directly before the
+  // address we returned.  Now we can back up by that many bytes and read
+  // the size.
+  copy_size = *(size_t*)((uint8_t*)ptr - SIZE_T_SIZE);
+
+  // If the new block is smaller than the old one, we have to stop copying
+  // early so that we don't write off the end of the new block of memory.
+  if (size < copy_size) {
+    copy_size = size;
+  }
+
+  // This is a standard library call that performs a simple memory copy.
+  memcpy(newptr, ptr, copy_size);
+
+  // Release the old block.
+  my_free(ptr);
+
+  // Return a pointer to the new block.
+  return newptr;
 }
+
