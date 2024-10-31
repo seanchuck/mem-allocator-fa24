@@ -37,6 +37,8 @@
 // Header type defining a node in a freelist.
 typedef struct header_t {
   size_t size;
+  // size_t prev_size; // only set if previous chunk is freed
+  // bool in_use; // is this freed or not 
   struct header_t *next;
 } header_t;
 
@@ -59,7 +61,7 @@ int my_check() {
   // char* hi = (char*)mem_heap_hi() + 1;
   // char* ptr = lo;
   // while (lo <= ptr && ptr < hi) {
-  //   size_t block_size = ALIGN(((header_t*) ptr)->size);
+  //   size_t block_size = ALIGN(HEADER_T_SIZE + ((header_t*) ptr)->size);
   //   ptr += block_size;
   // }
 
@@ -198,7 +200,7 @@ void* my_realloc(void* ptr, size_t size) {
   // where we stashed this in the SIZE_T_SIZE bytes directly before the
   // address we returned.  Now we can back up by that many bytes and read
   // the size.
-  copy_size = *(size_t*)((uint8_t*)ptr - SIZE_T_SIZE);
+  copy_size = *(size_t*)((uint8_t*)ptr - HEADER_T_SIZE);
 
   // If the new block is smaller than the old one, we have to stop copying
   // early so that we don't write off the end of the new block of memory.
@@ -207,7 +209,7 @@ void* my_realloc(void* ptr, size_t size) {
   }
 
   // This is a standard library call that performs a simple memory copy.
-  memcpy(newptr, ptr, copy_size);
+  memcpy(newptr - HEADER_T_SIZE, ptr, copy_size);
 
   // Release the old block.
   my_free(ptr);
