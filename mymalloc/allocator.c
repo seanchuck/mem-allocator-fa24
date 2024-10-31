@@ -132,35 +132,28 @@ void my_free(void *ptr) {
 }
 
 // realloc - Implemented simply in terms of malloc and free
-void *my_realloc(void *ptr, size_t size) {
-  if (ptr == NULL) {
+void *my_realloc(void *old_ptr, size_t size) {
+  if (old_ptr == NULL) {
     return my_malloc(size);
-  }
-
-  header_t *hdr = (void*)((char*) ptr - HEADER_T_SIZE);
-  if (hdr->size >= HEADER_T_SIZE + size) {
-    return ptr;
-  }
-
-  // Allocate a new chunk of memory, and fail if that allocation fails.
-  void *new_ptr = my_malloc(size);
-  if (new_ptr == NULL) {
-    return NULL;
   }
 
   // Get the size of the old block of memory. Take a peek at my_malloc(),
   // where we stashed this in the SIZE_T_SIZE bytes directly before the
   // address we returned. Now we can back up by that many bytes and read
   // the size.
-  size_t copy_size = hdr->size - HEADER_T_SIZE;
-
-  // If the new block is smaller than the old one, we have to stop copying
-  // early so that we don't write off the end of the new block of memory.
-  if (size < copy_size) {
-    copy_size = size;
+  header_t *hdr = (void*)((char*) old_ptr - HEADER_T_SIZE);
+  size_t block_size = hdr->size - HEADER_T_SIZE;
+  if (size <= block_size) {
+    return old_ptr;
   }
 
-  memcpy(new_ptr, ptr, copy_size);
-  my_free(ptr);
-  return new_ptr;
+  // Allocate a new chunk of memory, and fail if that allocation fails.
+  void *ptr = my_malloc(size);
+  if (ptr == NULL) {
+    return NULL;
+  }
+
+  memcpy(ptr, old_ptr, block_size);
+  my_free(old_ptr);
+  return ptr;
 }
