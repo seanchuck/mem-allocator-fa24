@@ -110,10 +110,12 @@ void* my_malloc(size_t size) {
 
   // Grab an appropriately-sized block from the binned freelist
   // Attempts to allocate min-size block larger than required size
-  while ((bucket_idx + 1) < NUM_BINS) { // start at the next bucket to guarantee any block in that list will be large enough
+  // start at the next bucket to guarantee any block in that list will be large enough
+  bucket_idx++;
+  while (bucket_idx < NUM_BINS) {
     header_t *freed_block = binned_freelist[bucket_idx];
 
-    // while loop within the bucket to find closest block with greater size
+    // while loop within each  bucket to find closest block with greater size (improve utilization)
 
     if (freed_block != NULL) {
       size_t freed_block_size = freed_block->size;
@@ -135,7 +137,7 @@ void* my_malloc(size_t size) {
 
       // return allocated block to user
       header_t *block_start = freed_block;
-      binned_freelist[bucket_idx] = freed_block->next;
+      binned_freelist[bucket_idx] = block_start->next;
       // block_start->next = NULL;
       // printf("alloc from freelist: %p, %lx\n", (char *)block_start + HEADER_T_SIZE, freed_block_size);
       return (void*)((char*) block_start + HEADER_T_SIZE);
@@ -151,7 +153,7 @@ void* my_malloc(size_t size) {
   } else {
     // Add the header
     header_t *hdr = block_start;
-    hdr->size = 2; // the amt we "actually" used for this alloc, including the header
+    hdr->size = aligned_size; // the amt we "actually" used for this alloc, including the header
     hdr->next = NULL;
 
     // Return a pointer to the writable memory (right after header)
@@ -175,7 +177,7 @@ void my_free(void *ptr) {
   // printf("free %p, %lx\n", (char *)hdr + HEADER_T_SIZE, hdr->size);
   // determine the total size, and bin to return this block to
   // int aligned_size = ALIGN(HEADER_T_SIZE + hdr->size);
-  int bucket_idx = floor_log2(hdr->size);
+  int bucket_idx = floor_log2(hdr->size); // stored by size, including header
 
   // add the block to the appropriately-sized freelist
   header_t *bin_head = binned_freelist[bucket_idx];
@@ -209,7 +211,7 @@ void* my_realloc(void* ptr, size_t size) {
   }
 
   // This is a standard library call that performs a simple memory copy.
-  memcpy(newptr - HEADER_T_SIZE, ptr, copy_size);
+  memcpy(newptr, ptr, copy_size);
 
   // Release the old block.
   my_free(ptr);
