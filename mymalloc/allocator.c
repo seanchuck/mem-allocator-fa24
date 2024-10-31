@@ -84,7 +84,7 @@ void* my_malloc(size_t size) {
   }
 
   // Grab an appropriately-sized block from the binned freelist.
-  int aligned_size = ALIGN(HEADER_T_SIZE + size);
+  int aligned_size = HEADER_T_SIZE + size;
   int bucket_idx = (63 - __builtin_clzll(aligned_size)) + 1;
   size_t block_size = 1UL << bucket_idx;
   
