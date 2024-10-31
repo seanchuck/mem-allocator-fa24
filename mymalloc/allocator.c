@@ -132,9 +132,14 @@ void my_free(void *ptr) {
 }
 
 // realloc - Implemented simply in terms of malloc and free
-void* my_realloc(void *ptr, size_t size) {
+void *my_realloc(void *ptr, size_t size) {
   if (ptr == NULL) {
     return my_malloc(size);
+  }
+
+  header_t *hdr = (void*)((char*) ptr - HEADER_T_SIZE);
+  if (hdr->size >= HEADER_T_SIZE + size) {
+    return ptr;
   }
 
   // Allocate a new chunk of memory, and fail if that allocation fails.
@@ -147,7 +152,6 @@ void* my_realloc(void *ptr, size_t size) {
   // where we stashed this in the SIZE_T_SIZE bytes directly before the
   // address we returned. Now we can back up by that many bytes and read
   // the size.
-  header_t *hdr = (void*)((char*) ptr - HEADER_T_SIZE);
   size_t copy_size = hdr->size - HEADER_T_SIZE;
 
   // If the new block is smaller than the old one, we have to stop copying
