@@ -76,7 +76,7 @@ static int add_range(const malloc_impl_t *impl, range_t **ranges, char *lo,
   // The payload must not overlap any other payloads
   for(range_t *curr_range = *ranges; curr_range != NULL; curr_range = curr_range->next) {
     if (RANGES_INTERSECT(curr_range, lo, hi)) {
-      snprintf(msg, MAXLINE, "added range from lo:%p to hi:%p intersects with"
+      snprintf(msg, MAXLINE, "added range from lo:%p to hi:%p intersects with "
                "previous range from lo:%p to hi:%p.", 
                lo, hi, curr_range->lo, curr_range->hi);
       malloc_error(tracenum, opnum, msg);
