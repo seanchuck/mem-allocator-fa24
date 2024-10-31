@@ -83,14 +83,20 @@ void *my_malloc(size_t size) {
     return NULL;
   }
 
-  // Grab an appropriately-sized block from the binned freelist.
-  int bucket_idx = (63 - __builtin_clzll(HEADER_T_SIZE + size)) + 1;
-  size_t block_size = 1UL << bucket_idx;
-  
+  // Grab an appropriately-sized block from the binned freelist,
+  // rounding up to next bin if the total block size is not a power of
+  // 2.
+  size_t block_size = HEADER_T_SIZE + size;
+  int bin_idx = (31 - __builtin_clz(HEADER_T_SIZE + size));
+  if ((block_size & (block_size - 1)) != 0) {
+    bin_idx++;
+  }
+
+  block_size = 1UL << bin_idx;
   // Attempts to allocate min-size block larger than required size.
-  if (freed_bins[bucket_idx] != NULL) {
-    header_t *block_start = freed_bins[bucket_idx];
-    freed_bins[bucket_idx] = freed_bins[bucket_idx]->next;
+  if (freed_bins[bin_idx] != NULL) {
+    header_t *block_start = freed_bins[bin_idx];
+    freed_bins[bin_idx] = freed_bins[bin_idx]->next;
     block_start->next = NULL;
     return (void*)((char*) block_start + HEADER_T_SIZE);
   }
@@ -123,12 +129,12 @@ void my_free(void *ptr) {
   // bin that is smaller than the total size, so that we can maintain
   // the invariant that all blocks in bin k have a size of atleast 2^k.
   header_t *hdr = (void*)((char*) ptr - HEADER_T_SIZE);
-  int bucket_idx = (63 - __builtin_clzll(hdr->size));
-  if (freed_bins[bucket_idx] != NULL) {
-    hdr->next = freed_bins[bucket_idx];
+  int bin_idx = (31 - __builtin_clz(hdr->size));
+  if (freed_bins[bin_idx] != NULL) {
+    hdr->next = freed_bins[bin_idx];
   }
 
-  freed_bins[bucket_idx] = hdr;
+  freed_bins[bin_idx] = hdr;
 }
 
 // realloc - Implemented simply in terms of malloc and free
