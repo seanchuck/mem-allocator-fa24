@@ -78,14 +78,13 @@ int my_init() {
 
 //  malloc - Allocate a block by incrementing the brk pointer.
 //  Always allocate a block whose size is a multiple of the alignment.
-void* my_malloc(size_t size) {
+void *my_malloc(size_t size) {
   if (size == 0) {
     return NULL;
   }
 
   // Grab an appropriately-sized block from the binned freelist.
-  int aligned_size = HEADER_T_SIZE + size;
-  int bucket_idx = (63 - __builtin_clzll(aligned_size)) + 1;
+  int bucket_idx = (63 - __builtin_clzll(HEADER_T_SIZE + size)) + 1;
   size_t block_size = 1UL << bucket_idx;
   
   // Attempts to allocate min-size block larger than required size.
