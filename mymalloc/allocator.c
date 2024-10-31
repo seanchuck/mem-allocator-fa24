@@ -43,16 +43,16 @@ typedef struct header_t {
 
 header_t *freed_bins[NUM_BINS];
 
-// check - This checks our invariant that the size_t header before every
-// block points to either the beginning of the next block, or the end of the
-// heap.
+// check - This checks our all of the invariants of the allocator:
+// 1. Header before every block points to either the beginning of the 
+//    next block, or the end of the heap.
 int my_check() {
-  char* lo = (char*)mem_heap_lo();
-  char* hi = (char*)mem_heap_hi() + 1;
-  char* ptr = lo;
+  char *lo = (char*)mem_heap_lo();
+  char *hi = (char*)mem_heap_hi() + 1;
+  char *ptr = lo;
   while (lo <= ptr && ptr < hi) {
-    size_t block_size = ((header_t*) ptr)->size;
-    ptr += block_size;
+    header_t *hdr = (header_t*) ptr;
+    ptr += hdr->size;
   }
 
   if (ptr != hi) {
@@ -86,27 +86,24 @@ void* my_malloc(size_t size) {
   // Grab an appropriately-sized block from the binned freelist.
   int aligned_size = ALIGN(HEADER_T_SIZE + size);
   int bucket_idx = (63 - __builtin_clzll(aligned_size)) + 1;
+  size_t block_size = 1UL << bucket_idx;
   
   // Attempts to allocate min-size block larger than required size.
-  while (bucket_idx < NUM_BINS) {
-    if (freed_bins[bucket_idx] != NULL) {
-      header_t *block_start = freed_bins[bucket_idx];
-      freed_bins[bucket_idx] = freed_bins[bucket_idx]->next;
-      block_start->next = NULL;
-      return (void*)((char*) block_start + HEADER_T_SIZE);
-    }
-
-    bucket_idx++;
+  if (freed_bins[bucket_idx] != NULL) {
+    header_t *block_start = freed_bins[bucket_idx];
+    freed_bins[bucket_idx] = freed_bins[bucket_idx]->next;
+    block_start->next = NULL;
+    return (void*)((char*) block_start + HEADER_T_SIZE);
   }
 
   // If no appropriate blocks exist on freelist, allocate by expanding heap.
-  void *block_start = mem_sbrk(aligned_size);
+  void *block_start = mem_sbrk(block_size);
   if (block_start == (void*) -1) {
     return NULL;
   }
 
   header_t *hdr = block_start;
-  hdr->size = aligned_size;
+  hdr->size = block_size;
   hdr->next = NULL;
 
   // Return a pointer to the writable memory (right after header).

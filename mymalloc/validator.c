@@ -182,37 +182,37 @@ int eval_mm_valid(const malloc_impl_t *impl, trace_t *trace, int tracenum) {
 
       case REALLOC:  // realloc
 
-        // // Call the student's realloc
-        // oldp = trace->blocks[index];
-        // if ((newp = (char *) impl->realloc(oldp, size)) == NULL) {
-        //   malloc_error(tracenum, i, "impl realloc failed.");
-        //   return 0;
-        // }
+        // Call the student's realloc
+        oldp = trace->blocks[index];
+        if ((newp = (char *) impl->realloc(oldp, size)) == NULL) {
+          malloc_error(tracenum, i, "impl realloc failed.");
+          return 0;
+        }
 
-        // // Remove the old region from the range list
-        // remove_range(&ranges, oldp);
+        // Remove the old region from the range list
+        remove_range(&ranges, oldp);
 
-        // // Check new block for correctness and add it to range list
-        // if (add_range(impl, &ranges, newp, size, tracenum, i) == 0)
-        //   return 0;
+        // Check new block for correctness and add it to range list
+        if (add_range(impl, &ranges, newp, size, tracenum, i) == 0)
+          return 0;
 
-        // // Make sure that the new block contains the data from the old block,
-        // // and then fill in the new block with new data that you can use to
-        // // verify the block was copied if it is resized again.
-        // oldsize = trace->block_sizes[index];
-        // int checksize = size < oldsize ? size : oldsize; 
+        // Make sure that the new block contains the data from the old block,
+        // and then fill in the new block with new data that you can use to
+        // verify the block was copied if it is resized again.
+        oldsize = trace->block_sizes[index];
+        int checksize = size < oldsize ? size : oldsize; 
 
-        // for(int i = 0; i < checksize; i++) {
-        //   if(newp[i] != (char) FILLER(oldp, oldsize, index)) {
-        //     malloc_error(tracenum, i, "realloc failed to correctly copy over data.");
-        //     return 0;
-        //   }
-        // }
-        // memset(newp, FILLER(newp, size, index), size); 
+        for(int i = 0; i < checksize; i++) {
+          if(newp[i] != (char) FILLER(oldp, oldsize, index)) {
+            malloc_error(tracenum, i, "realloc failed to correctly copy over data.");
+            return 0;
+          }
+        }
+        memset(newp, FILLER(newp, size, index), size); 
 
-        // // Remember region
-        // trace->blocks[index] = newp;
-        // trace->block_sizes[index] = size;
+        // Remember region
+        trace->blocks[index] = newp;
+        trace->block_sizes[index] = size;
         break;
 
       case FREE:  // free
