@@ -123,6 +123,9 @@ void my_free(void *ptr) {
     return;
   }
 
+  // When freeing a block, we want to place the block in the max-size
+  // bin that is smaller than the total size, so that we can maintain
+  // the invariant that all blocks in bin k have a size of atleast 2^k.
   header_t *hdr = (void*)((char*) ptr - HEADER_T_SIZE);
   int bucket_idx = (63 - __builtin_clzll(hdr->size));
   if (freed_bins[bucket_idx] != NULL) {
