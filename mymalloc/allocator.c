@@ -31,6 +31,7 @@
 #include "./memlib.h"
 
 typedef struct free_block_t {
+  struct free_block_t *previous;
   struct free_block_t *next;
 } free_block_t;
 
@@ -68,8 +69,29 @@ size_t get_size(header_t *hdr) {
 void free_block(int bin_idx, free_block_t *block) {
   header_t *hdr = decrement_by(block, HEADER_T_SIZE);
   hdr->size |= 1;
+  // block->previous = NULL;
   block->next = freed_bins[bin_idx];
+  // if (freed_bins[bin_idx] != NULL) {
+  //   freed_bins[bin_idx]->previous = block;
+  // }
+
   freed_bins[bin_idx] = block;
+}
+
+void split_block(header_t *block_hdr, size_t requested_size) {
+  size_t excess_size = get_size(block_hdr) - requested_size;
+  header_t *excess_hdr = increment_by(block_hdr, requested_size);
+  excess_hdr->previous = block_hdr->previous;
+  excess_hdr->size = excess_size;
+  if (block_hdr != last_allocation) {
+    header_t *next_hdr = increment_by(block_hdr, get_size(block_hdr));
+    next_hdr->previous = excess_hdr;
+  }
+
+  int excess_bin_idx = LOWER_BIN_IDX(get_size(excess_hdr));
+  free_block(excess_bin_idx, increment_by(excess_hdr, HEADER_T_SIZE));
+  block_hdr->size = requested_size;
+  block_hdr->previous = NULL;
 }
 
 // check - This checks our all of the invariants of the allocator:
@@ -179,19 +201,10 @@ void *my_malloc(size_t size) {
       header_t *block_hdr = get_header(block);
       size_t excess_size = get_size(block_hdr) - requested_size;
       if (bin_idx > expected_bin_idx && excess_size >= HEADER_T_SIZE + sizeof(free_block_t)) {
-        header_t *excess_hdr = increment_by(block_hdr, requested_size);
-        excess_hdr->previous = block_hdr;
-        excess_hdr->size = excess_size;
-        if (block_hdr != last_allocation) {
-          header_t *next_hdr = increment_by(block_hdr, get_size(block_hdr));
-          next_hdr->previous = excess_hdr;
-        }
-
-        int excess_bin_idx = LOWER_BIN_IDX(get_size(excess_hdr));
-        free_block(excess_bin_idx, increment_by(excess_hdr, HEADER_T_SIZE));
-        block_hdr->size = requested_size;
+        split_block(block_hdr, requested_size);
       }
 
+      last_allocation = block_hdr;
       return block;
     }
 
