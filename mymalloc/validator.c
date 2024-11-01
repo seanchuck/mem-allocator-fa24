@@ -43,6 +43,18 @@
 // track of the extent of every allocated block payload. We use the
 // range list to detect any overlapping allocated blocks.
 
+// clear_ranges - free all of the range records for a trace
+static void clear_ranges(range_t** ranges) {
+  range_t* p;
+  range_t* pnext;
+
+  for (p = *ranges; p != NULL; p = pnext) {
+    pnext = p->next;
+    free(p);
+  }
+  *ranges = NULL;
+}
+
 // add_range - As directed by request opnum in trace tracenum,
 // we've just called the student's malloc to allocate a block of
 // size bytes at addr lo. After checking the block for correctness,
@@ -63,12 +75,14 @@ static int add_range(const malloc_impl_t *impl, range_t **ranges, char *lo,
   // to allocate size bytes.
   if (!IS_ALIGNED(lo)) {
     snprintf(msg, MAXLINE, "payload addresses lo:%p is not aligned.", lo);
+    clear_ranges(ranges);
     malloc_error(tracenum, opnum, msg);
     return 0;
   }
 
   // The payload must lie within the extent of the heap
   if (lo < (char*) mem_heap_lo() || hi > (char*) mem_heap_hi()) {
+    clear_ranges(ranges);
     malloc_error(tracenum, opnum, "payload does not lie within extent of heap.");
     return 0;
   }
@@ -79,6 +93,7 @@ static int add_range(const malloc_impl_t *impl, range_t **ranges, char *lo,
       snprintf(msg, MAXLINE, "added range from lo:%p to hi:%p intersects with "
                "previous range from lo:%p to hi:%p.", 
                lo, hi, curr_range->lo, curr_range->hi);
+      clear_ranges(ranges);
       malloc_error(tracenum, opnum, msg);
       return 0;
     } 
@@ -119,18 +134,6 @@ static void remove_range(range_t **ranges, char *lo) {
   }
 }
 
-// clear_ranges - free all of the range records for a trace
-static void clear_ranges(range_t** ranges) {
-  range_t* p;
-  range_t* pnext;
-
-  for (p = *ranges; p != NULL; p = pnext) {
-    pnext = p->next;
-    free(p);
-  }
-  *ranges = NULL;
-}
-
 // eval_mm_valid - Check the malloc package for correctness
 int eval_mm_valid(const malloc_impl_t *impl, trace_t *trace, int tracenum) {
   int i = 0;
@@ -161,6 +164,7 @@ int eval_mm_valid(const malloc_impl_t *impl, trace_t *trace, int tracenum) {
 
         // Call the student's malloc
         if ((p = (char *) impl->malloc(size)) == NULL) {
+          clear_ranges(&ranges);
           malloc_error(tracenum, i, "impl malloc failed.");
           return 0;
         }
@@ -185,6 +189,7 @@ int eval_mm_valid(const malloc_impl_t *impl, trace_t *trace, int tracenum) {
         // Call the student's realloc
         oldp = trace->blocks[index];
         if ((newp = (char *) impl->realloc(oldp, size)) == NULL) {
+          clear_ranges(&ranges);
           malloc_error(tracenum, i, "impl realloc failed.");
           return 0;
         }
@@ -204,6 +209,7 @@ int eval_mm_valid(const malloc_impl_t *impl, trace_t *trace, int tracenum) {
 
         for(int i = 0; i < checksize; i++) {
           if(newp[i] != (char) FILLER(oldp, oldsize, index)) {
+            clear_ranges(&ranges);
             malloc_error(tracenum, i, "realloc failed to correctly copy over data.");
             return 0;
           }

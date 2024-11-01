@@ -37,8 +37,13 @@
 #define ALIGNMENT 16
 #endif
 
+#ifndef CACHE_ALIGNMENT
+#define CACHE_ALIGNMENT 64
+#endif
+
 // Rounds up to the nearest multiple of ALIGNMENT.
 #define ALIGN(size) (((size) + (ALIGNMENT - 1)) & ~(ALIGNMENT - 1))
+#define CACHE_ALIGN(size) (((size) + (CACHE_ALIGNMENT - 1)) & ~(CACHE_ALIGNMENT - 1))
 
 // The smallest aligned size that will hold a size_t value.
 #define SIZE_T_SIZE (ALIGN(sizeof(size_t)))

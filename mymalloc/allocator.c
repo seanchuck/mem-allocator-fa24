@@ -30,36 +30,79 @@
 #include "./allocator_interface.h"
 #include "./memlib.h"
 
-// Note: Max allocation request can fit in 2^31 but including size of headers
-//       (>= 8 bytes) would require a 2^32 bin. Thus, 32 + 1 = 33 bins.
-#define NUM_BINS 33
+typedef struct free_block_t {
+  struct free_block_t *next;
+} free_block_t;
 
 typedef struct header_t {
   size_t size;
-  struct header_t *next;
+  struct header_t *previous;
 } header_t;
 
 #define HEADER_T_SIZE ALIGN(sizeof(header_t))
 
-header_t *freed_bins[NUM_BINS];
+// Note: Max allocation request can fit in 2^31 but including size of headers
+//       (>= 8 bytes) would require a 2^32 bin. Thus, 32 + 1 = 33 bins.
+#define NUM_BINS 33
+#define IS_EXACT_BIN_SIZE(size) ((size) & ((size) - 1) == 0)
+#define LOWER_BIN_IDX(size) (31 - __builtin_clz((size)))
+#define UPPER_BIN_IDX(size) (LOWER_BIN_IDX(size) + (IS_EXACT_BIN_SIZE(size) ? 0 : 1))
+
+free_block_t *freed_bins[NUM_BINS];
+header_t *last_allocation;
+
+header_t *get_header(void *ptr) {
+  return (header_t*)((char*) ptr - HEADER_T_SIZE);
+}
 
 // check - This checks our all of the invariants of the allocator:
-// 1. Header before every block points to either the beginning of the 
+// 1. The header before every block points to either the beginning of the 
 //    next block, or the end of the heap.
+// 2. Every block in the bins is within the size bounds of its 
+//    associated bin.
 int my_check() {
   char *lo = (char*)mem_heap_lo();
   char *hi = (char*)mem_heap_hi() + 1;
   char *ptr = lo;
   while (lo <= ptr && ptr < hi) {
     header_t *hdr = (header_t*) ptr;
+    if (hdr->size == 0) {
+      printf("Issue with block headers detected. Allocated block has a size of 0.\n");
+      printf("Header address: %p\n", hdr);
+      return -1;
+    }
+
     ptr += hdr->size;
   }
 
   if (ptr != hi) {
     printf("Issue with block headers detected. Allocated blocks do not neatly fill up heap.\n");
-    printf("Heap Address Space: %p - %p\n", lo, hi);
-    printf("Allocator Address End: %p\n", ptr);
+    printf("Heap address space: %p - %p\n", lo, hi);
+    printf("Allocator address end: %p\n", ptr);
     return -1;
+  }
+
+  for (int idx = 0; idx < NUM_BINS; idx++) {
+    for (free_block_t *block = freed_bins[idx]; block != NULL; block = block->next) {
+      size_t size = get_header(block)->size;
+      size_t smallest_bin_size = 1UL << idx;
+      size_t largest_bin_size = 2 * smallest_bin_size - 1;
+      if (size > 2147483647) {
+        printf("Issue with a block detected. Free block has too large of a size.\n");
+        printf("Block size: %lu\n", size);
+        return -1;
+      } else if (size < smallest_bin_size) {
+        printf("Issue with a block detected. Free block has too small of a size for its bin.\n");
+        printf("Block size: %lu\n", size);
+        printf("Bin size range: %lu - %lu\n", smallest_bin_size, largest_bin_size);
+        return -1;
+      } else if (size > largest_bin_size) {
+        printf("Issue with a block detected. Free block has too large of a size for its bin.\n");
+        printf("Block size: %lu\n", size);
+        printf("Bin size range: %lu - %lu\n", smallest_bin_size, largest_bin_size);
+        return -1;
+      }
+    }
   }
 
   return 0;
@@ -68,7 +111,7 @@ int my_check() {
 // init - Initialize the malloc package.  Called once before any other
 // calls are made. Returns 0 on success; 1 on failure.
 int my_init() {
-  // Initialize binned free list.
+  last_allocation = NULL;
   for (int i = 0; i < NUM_BINS; i++) {
     freed_bins[i] = NULL;
   }
@@ -86,33 +129,64 @@ void *my_malloc(size_t size) {
   // Grab an appropriately-sized block from the binned freelist,
   // rounding up to next bin if the total block size is not a power of
   // 2.
-  size_t block_size = HEADER_T_SIZE + size;
-  int bin_idx = (31 - __builtin_clz(HEADER_T_SIZE + size));
-  if ((block_size & (block_size - 1)) != 0) {
+  size_t requested_size = ALIGN(HEADER_T_SIZE + size);
+  int expected_bin_idx = LOWER_BIN_IDX(requested_size);
+
+  // Attempts to allocate min-size block larger than required size.
+  int bin_idx = expected_bin_idx;
+  while (bin_idx < NUM_BINS) {
+    free_block_t *previous = NULL;
+    free_block_t *block = freed_bins[bin_idx];
+    while (block != NULL && get_header(block)->size < requested_size) {
+      previous = block;
+      block = block->next;
+    }
+
+    if (block != NULL) {
+      if (previous == NULL) {
+        freed_bins[bin_idx] = block->next;
+      } else {
+        previous->next = block->next;
+      }
+
+      block->next = NULL;
+      header_t *block_hdr = get_header(block);
+      size_t excess_size = block_hdr->size - requested_size;
+      if (bin_idx > expected_bin_idx && excess_size >= HEADER_T_SIZE + sizeof(free_block_t)) {
+        header_t *excess_hdr = (header_t*)((char*) block_hdr + requested_size);
+        excess_hdr->previous = block_hdr;
+        excess_hdr->size = excess_size;
+        if (block_hdr != last_allocation) {
+          header_t *next_hdr = (header_t*)((char*) block_hdr + block_hdr->size);
+          next_hdr->previous = excess_hdr;
+        }
+
+        int excess_bin_idx = LOWER_BIN_IDX(excess_hdr->size);
+        free_block_t *excess_block = (free_block_t*)((char*) excess_hdr + HEADER_T_SIZE);
+        excess_block->next = freed_bins[excess_bin_idx];
+        freed_bins[excess_bin_idx] = excess_block;
+        block_hdr->size = requested_size;
+      }
+
+      return block;
+    }
+
     bin_idx++;
   }
 
-  block_size = 1UL << bin_idx;
-  // Attempts to allocate min-size block larger than required size.
-  if (freed_bins[bin_idx] != NULL) {
-    header_t *block_start = freed_bins[bin_idx];
-    freed_bins[bin_idx] = freed_bins[bin_idx]->next;
-    block_start->next = NULL;
-    return (void*)((char*) block_start + HEADER_T_SIZE);
-  }
-
   // If no appropriate blocks exist on freelist, allocate by expanding heap.
-  void *block_start = mem_sbrk(block_size);
-  if (block_start == (void*) -1) {
+  void *block = mem_sbrk(requested_size);
+  if (block == (void*) -1) {
     return NULL;
   }
 
-  header_t *hdr = block_start;
-  hdr->size = block_size;
-  hdr->next = NULL;
+  header_t *hdr = (header_t*) block;
+  hdr->size = requested_size;
+  hdr->previous = NULL;
+  // last_allocation = hdr;
 
   // Return a pointer to the writable memory (right after header).
-  return (void*)((char*) block_start + HEADER_T_SIZE);
+  return (void*)((char*) block + HEADER_T_SIZE);
 }
 
 /**
@@ -128,13 +202,12 @@ void my_free(void *ptr) {
   // When freeing a block, we want to place the block in the max-size
   // bin that is smaller than the total size, so that we can maintain
   // the invariant that all blocks in bin k have a size of atleast 2^k.
-  header_t *hdr = (void*)((char*) ptr - HEADER_T_SIZE);
-  int bin_idx = (31 - __builtin_clz(hdr->size));
-  if (freed_bins[bin_idx] != NULL) {
-    hdr->next = freed_bins[bin_idx];
-  }
-
-  freed_bins[bin_idx] = hdr;
+  header_t *hdr = get_header(ptr);
+  int bin_idx = LOWER_BIN_IDX(hdr->size);
+  
+  free_block_t *block = ptr;
+  block->next = freed_bins[bin_idx];
+  freed_bins[bin_idx] = block;
 }
 
 // realloc - Implemented simply in terms of malloc and free
@@ -147,7 +220,7 @@ void *my_realloc(void *old_ptr, size_t size) {
   // where we stashed this in the SIZE_T_SIZE bytes directly before the
   // address we returned. Now we can back up by that many bytes and read
   // the size.
-  header_t *hdr = (void*)((char*) old_ptr - HEADER_T_SIZE);
+  header_t *hdr = get_header(old_ptr);
   size_t block_size = hdr->size - HEADER_T_SIZE;
   if (size <= block_size) {
     return old_ptr;
