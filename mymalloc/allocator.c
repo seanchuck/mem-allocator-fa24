@@ -74,8 +74,11 @@ void set_used_bit(header_t* hdr, int in_use) {
 
 int check_used_bit(header_t* hdr) { return (hdr->size & 1); }
 
-size_t round_up_pow_2(size_t size) {
-    return size == 0 ? 1 : (size & (size - 1)) == 0 ? size : 1U << (32 - __builtin_clz(size));
+size_t round_up_multiple_of_16(size_t size) {
+    if (size == 0)
+        return 16;
+
+    return (size + 15) & ~((size_t)15);
 }
 
 
@@ -83,7 +86,7 @@ size_t round_up_pow_2(size_t size) {
 // Note: ensure you index into the appropriate bin (fixed or ranged)
 int get_bin_index(size_t aligned_size) {
   if (aligned_size <= FIXED_BIN_MAX_SIZE)
-    return aligned_size / 0x10; // divide by 16
+    return aligned_size / 0x10 - 1; // divide by 16
   else
     return 31 - __builtin_clz(aligned_size);
 }
@@ -277,8 +280,7 @@ void* my_malloc(size_t size) {
 
   size_t aligned_size = ALIGN(size + HEADER_T_SIZE);
   int expected_bin_idx = get_bin_index(aligned_size);
-  freelist_t* expected_bin = *get_bin_ptr(aligned_size); // weirddd
-  // int bin_idx = expected_bin_idx;
+  freelist_t* expected_bin = *get_bin_ptr(aligned_size);
 
   int fixed_bin_idx = 0;
   int ranged_bin_idx = 0;
@@ -338,7 +340,7 @@ void* my_malloc(size_t size) {
   // 3. SBRK from heap to allocate new block, if nothing found in freelist bins
   if (aligned_size <=  FIXED_BIN_MAX_SIZE)
     // for small blocks, we have fixed pow 2 sizes
-    aligned_size = round_up_pow_2(aligned_size);
+    aligned_size = round_up_multiple_of_16(aligned_size);
 
   void *ptr = mem_sbrk(aligned_size);
   if (ptr == (void*)-1) {
@@ -367,10 +369,10 @@ void my_free(void* ptr) {
   }
 
   header_t* hdr = get_header(ptr);
-  size_t size = get_size(hdr);
   header_t* coalesced_hdr = hdr;
   set_used_bit(hdr, 0);
 
+  // size_t size = get_size(hdr);
   // skip coalescing for small blocks
   // if (size > FIXED_BIN_MAX_SIZE) {
     // Right coalesce
