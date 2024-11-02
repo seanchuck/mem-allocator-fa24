@@ -30,31 +30,45 @@
 #include "./allocator_interface.h"
 #include "./memlib.h"
 
+// -- - -- -- - -- -- - -- DEFINITIONS -- -- -- - - -- -- - -- - -- -
+#define HEADER_T_SIZE ALIGN(sizeof(header_t))
+#define NUM_BINS 32
+
+// doubly-linked node item representing a block in the binned freelist
 typedef struct freelist_t {
   struct freelist_t* next;
   struct freelist_t* prev;
 } freelist_t;
 
+// node item representing a 
 typedef struct header_t {
   size_t size;  // lowest bit is "in-use" bit; size is aligned_size =
                 // (HEADER_T_SIZE + alloc_size)
-  struct header_t* prev;
+  struct header_t* prev; // points to previous header in physical memory
 } header_t;
 
-#define HEADER_T_SIZE ALIGN(sizeof(header_t))
 
+// Our "binned" free list: The bins represent ranges; for example, bin index 3
+// contains blocks sizes (2^2–2^3). Object are binned by (size + HEADER_T_SIZE)
+freelist_t* binned_freelist[NUM_BINS];
+header_t* last_sbrk_block; // pointer to last block has been sbrkd
+
+// -- - -- -- - -- -- - -- POINTER FUNCTIONS -- -- -- - - -- -- - -- - -- -
+
+// Toggle a block header's used bit:
+//  - 1: in_use
+//  - 0: free
 void set_used_bit(header_t* hdr, int in_use) {
-  if (in_use) {
+  if (in_use)
     hdr->size |= 1;
-  } else {
+  else
     hdr->size &= ~1;
-  }
 }
 
 int check_used_bit(header_t* hdr) { return (hdr->size & 1); }
 
 int get_bin_index(size_t aligned_size) {
-  return 31 - __builtin_clz(aligned_size);  // update
+  return 31 - __builtin_clz(aligned_size);
 }
 
 header_t* get_header(void* ptr) {
@@ -71,20 +85,15 @@ freelist_t* freelist_from_header(header_t* hdr) {
 
 size_t get_size(header_t* hdr) { return (hdr->size & ~1); }
 
-// Our "binned" free list: The bins represent ranges; for example, bin index 3
-// contains blocks sizes (2^2–2^3) everything in bins includes
-// algined_size(HEADER_T_SIZE + requested_size)
-#define NUM_BINS 32
+// -- - -- -- - -- -- - -- HELPER FUNCTIONS -- -- -- - - -- -- - -- - -- -
 
-freelist_t* binned_freelist[NUM_BINS];  // array of pointers to freelist objects
-// pointer to last block has been sbrkd
-
-header_t* last_sbrk_block;
-
-void free_block(int bin_idx, freelist_t* block) {
+// Adds block to the freelist at bin_idx
+void add_to_freelist(int bin_idx, freelist_t* block) {
   header_t* hdr = (void*)((char*)block - HEADER_T_SIZE);
-  block->prev = NULL;  // UPDATE
+  block->prev = NULL;
+
   set_used_bit(hdr, 0);
+
   block->next = binned_freelist[bin_idx];
   if (binned_freelist[bin_idx] != NULL) {
     binned_freelist[bin_idx]->prev = block;
@@ -93,38 +102,24 @@ void free_block(int bin_idx, freelist_t* block) {
   binned_freelist[bin_idx] = block;
 }
 
-void split_block(header_t* block_hdr, size_t requested_size) {
-  size_t excess_size = get_size(block_hdr) - requested_size;
-  header_t* excess_hdr = (void*)((char*)block_hdr + requested_size);
-
-  excess_hdr->size = excess_size;
-  excess_hdr->prev = block_hdr;
-  if (block_hdr != last_sbrk_block) {
-    header_t* next_hdr = (void*)((char*)block_hdr + get_size(block_hdr));
-    next_hdr->prev = excess_hdr;
-  } else {
-    last_sbrk_block = excess_hdr;
-  }
-
-  freelist_t* excess_freelist_block = (void*)((char*)excess_hdr + HEADER_T_SIZE);
-  int excess_bin_idx = get_bin_index(excess_size);
-  free_block(excess_bin_idx, excess_freelist_block);
-  block_hdr->size = requested_size;
-}
-
-void remove_from_bin(header_t* hdr) {
+// Remove a header's block from the freelist using the DLL
+void remove_from_freelist(header_t* hdr) {
   int bin_idx = get_bin_index(get_size(hdr));
   freelist_t* freelist_block = freelist_from_header(hdr);
   freelist_t* previous_free_block = freelist_block->prev;
   freelist_t* next_free_block = freelist_block->next;
+
   if (previous_free_block != NULL && next_free_block != NULL) {
     previous_free_block->next = next_free_block;
     next_free_block->prev = previous_free_block;
+
   } else if (previous_free_block != NULL && next_free_block == NULL) {
     previous_free_block->next = NULL;
+
   } else if (previous_free_block == NULL && next_free_block != NULL) {
     binned_freelist[bin_idx] = next_free_block;
     next_free_block->prev = NULL;
+
   } else if (previous_free_block == NULL && next_free_block == NULL) {
     binned_freelist[bin_idx] = NULL;
   }
@@ -133,23 +128,55 @@ void remove_from_bin(header_t* hdr) {
   freelist_block->prev = NULL;
 }
 
+// split block into 2 blocks: requested_size to alloc and (get_size(block_hdr)- requested_size) excess
+// adds excess to freelist bins
+void split_block(header_t* block_hdr, size_t requested_size) {
+  // create excess block object
+  size_t excess_size = get_size(block_hdr) - requested_size;
+  header_t* excess_hdr = (void*)((char*)block_hdr + requested_size);
+  excess_hdr->size = excess_size;
+  excess_hdr->prev = block_hdr;
+
+  if (block_hdr != last_sbrk_block) {
+    header_t* next_hdr = (void*)((char*)block_hdr + get_size(block_hdr));
+    next_hdr->prev = excess_hdr;
+  } else {
+    last_sbrk_block = excess_hdr;
+  }
+
+  // add excess to freelist
+  freelist_t* excess_freelist_block = (void*)((char*)excess_hdr + HEADER_T_SIZE);
+  int excess_bin_idx = get_bin_index(excess_size);
+  add_to_freelist(excess_bin_idx, excess_freelist_block);
+
+  // update size of original block
+  block_hdr->size = requested_size;
+}
+
 /**
 * Coalesce left_hdr and the block to right of it into left_hdr
 * Must check first that both blocks are not in use.
 * Returns the start hdr of the coalesced blocks.
+* Frees right block if free_right == 1; else, frees left block
 */
-header_t* coalesce_right(header_t* left_hdr) {
+header_t* coalesce(header_t* left_hdr, int coalesce_right) {
   header_t* right_hdr = get_next_block(left_hdr);
   if (check_used_bit(left_hdr) || check_used_bit(right_hdr)) {
     return left_hdr;
   }
 
-  remove_from_bin(right_hdr);
+  // remove the appropriate item depending on coalescing left or right
+  if (coalesce_right == 1)
+    remove_from_freelist(right_hdr);
+  else
+    remove_from_freelist(left_hdr);
+
+  // coalesce into the left header
   left_hdr->size += get_size(right_hdr);
   set_used_bit(left_hdr, 0);
 
   if (right_hdr == last_sbrk_block) {
-    last_sbrk_block = left_hdr;
+    last_sbrk_block = left_hdr; // if right is last, update last_sbrk_block
   } else {
     header_t* next_from_coalesce = get_next_block(left_hdr);
     next_from_coalesce->prev = left_hdr;
@@ -158,31 +185,18 @@ header_t* coalesce_right(header_t* left_hdr) {
   return left_hdr;
 }
 
-header_t* coalesce_left(header_t* left_hdr) {
-  header_t* right_hdr = get_next_block(left_hdr);
-  if (check_used_bit(left_hdr) || check_used_bit(right_hdr)) {
-    return left_hdr;
-  }
 
-  remove_from_bin(left_hdr);
-  left_hdr->size += (right_hdr->size & ~1);  // Mask out in-use bit
+// -- - -- -- - -- -- - -- MY_MEMLIB IMPLEMENTATION -- -- -- - - -- -- - -- - -- -
 
-  set_used_bit(left_hdr, 0);
-  if (right_hdr == last_sbrk_block) {
-    last_sbrk_block = left_hdr;  // if right is last, update last_sbrk_block
-  } else {
-    header_t* next_from_coalesce = get_next_block(left_hdr);
-    next_from_coalesce->prev = left_hdr;
-  }
 
-  return left_hdr;
-}
-
-int counter = 0;
+// int counter = 0;
 int my_check() {
   char* lo = (char*)mem_heap_lo();
   char* hi = (char*)mem_heap_hi() + 1;
   char* ptr = lo;
+
+  // get_heap_info(); // prints heap information
+
   while (lo <= ptr && ptr < hi) {
     header_t* hdr = (header_t*)ptr;
     ptr += (hdr->size & ~1);
@@ -194,6 +208,7 @@ int my_check() {
 
   return 0;
 }
+
 
 int my_init() {
   for (int i = 0; i < NUM_BINS; i++) {
@@ -221,26 +236,24 @@ void* my_malloc(size_t size) {
     return NULL;
   }
 
-  size_t aligned_size = ALIGN(size + HEADER_T_SIZE);  // 16-byte aligned --> keep constant (size +
+  size_t aligned_size = ALIGN(size + HEADER_T_SIZE);
   int expected_bin_idx = get_bin_index(aligned_size);
   int bin_idx = expected_bin_idx;
-  // 1. check freelist bins
-  // iterate through bins
+
+  // 1. allocate block from freelist bins
   while (bin_idx < NUM_BINS) {
-    freelist_t* prev_freelist_block = NULL;
     freelist_t* freelist_block = binned_freelist[bin_idx];
-    while ((freelist_block != NULL) &&
-           ((get_size(get_header(freelist_block))) <= aligned_size)) {
-      prev_freelist_block = freelist_block;
+
+    while ((freelist_block != NULL) && ((get_size(get_header(freelist_block))) <= aligned_size)) {
       freelist_block = freelist_block->next;
     }
 
     if (freelist_block != NULL) {
       header_t* curr_header = get_header(freelist_block);
-      remove_from_bin(curr_header);
-      size_t excess_size = (curr_header->size & ~1) - aligned_size;
-      if (bin_idx > expected_bin_idx &&
-          excess_size >= (HEADER_T_SIZE + sizeof(freelist_t))) {
+      remove_from_freelist(curr_header);
+      size_t excess_size = get_size(curr_header) - aligned_size;
+
+      if (bin_idx > expected_bin_idx && excess_size >= (HEADER_T_SIZE + sizeof(freelist_t))) {
         split_block(curr_header, aligned_size);
       }
 
@@ -251,15 +264,20 @@ void* my_malloc(size_t size) {
     bin_idx++;
   }
 
+  // 2. sbrk from heap to allocated new block if nothing found in freelist bins
   void* ptr = mem_sbrk(aligned_size);
   if (ptr == (void*)-1) {
     return NULL;
   } else {
     header_t* sbrk_block = (header_t*)ptr;
+
     sbrk_block->size = aligned_size;
     set_used_bit(sbrk_block, 1);
+
+    // set the last allocated block pointer
     sbrk_block->prev = last_sbrk_block;
     last_sbrk_block = sbrk_block;
+
     return (void*)((char*)sbrk_block + HEADER_T_SIZE);
   }
 }
@@ -276,21 +294,24 @@ void my_free(void* ptr) {
   header_t* hdr = get_header(ptr);
   header_t* coalesced_hdr = hdr;
   set_used_bit(hdr, 0);
+
+  // Right coalesce
   header_t* next_hdr = get_next_block(hdr);
   if ((next_hdr != NULL) && (hdr != last_sbrk_block) &&
       (!check_used_bit(next_hdr))) {
-    coalesced_hdr = coalesce_right(hdr);  // want to remove item on right
+    coalesced_hdr = coalesce(hdr, 1);  // 1: remove right block
   }
 
+  // Left coalesce
   header_t* prev_hdr = coalesced_hdr->prev;
   if ((prev_hdr != NULL) && (!check_used_bit(prev_hdr))) {
-    coalesced_hdr = coalesce_left(prev_hdr);  // coalesced block not in bin yet
+    coalesced_hdr = coalesce(prev_hdr, 0); // 0: remove left block
   }
 
+  // add (potentially) coalesced block back to freelist
   int bin_idx = get_bin_index(get_size(coalesced_hdr));
-  freelist_t* bin_start = binned_freelist[bin_idx];
   freelist_t* to_free = freelist_from_header(coalesced_hdr);
-  free_block(bin_idx, to_free);
+  add_to_freelist(bin_idx, to_free);
 }
 
 void* my_realloc(void* old_ptr, size_t new_size) {
@@ -300,10 +321,14 @@ void* my_realloc(void* old_ptr, size_t new_size) {
 
   header_t* hdr = get_header(old_ptr);
   size_t block_size = (get_size(hdr)) - HEADER_T_SIZE;
+
+  // if new_size is smaller, just return same pointer
   if (new_size <= block_size) {
+    // TODO: potentially split block
     return old_ptr;
   }
 
+  // can just increase last block memory by sbrking
   if (hdr == last_sbrk_block) {
     size_t extra_size = ALIGN(new_size - block_size);
     mem_sbrk(extra_size);
@@ -319,4 +344,26 @@ void* my_realloc(void* old_ptr, size_t new_size) {
   memcpy(ptr, old_ptr, block_size);
   my_free(old_ptr);
   return ptr;
+}
+
+
+/**
+ * Prints information regarding the heap state
+ * In particular, the information about header_t
+ */
+void get_heap_info(void) {
+  header_t *current_hdr = last_sbrk_block;
+
+  printf("----------------------------------------------\n");
+  printf("| heap lo: %p\n", mem_heap_lo());
+  printf("| heap hi: %p\n", mem_heap_hi() + 1);
+
+  // for (; current_hdr != NULL; current_hdr = current_hdr->prev) {
+    printf("| Address: %p\n", current_hdr);
+    printf("| Previous: %p\n", current_hdr->prev);
+    printf("| Size: %zu\n", current_hdr->size);
+    printf("| Used: %d\n\n", check_used_bit(current_hdr));
+  // }
+
+  printf("----------------------------------------------\n");
 }
