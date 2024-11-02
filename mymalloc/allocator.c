@@ -75,10 +75,10 @@ void set_used_bit(header_t* hdr, int in_use) {
 int check_used_bit(header_t* hdr) { return (hdr->size & 1); }
 
 size_t round_up_multiple_of_16(size_t size) {
-    if (size == 0)
-        return 16;
+  if (size == 0)
+      return 16;
 
-    return (size + 15) & ~((size_t)15);
+  return (size + 15) & ~((size_t)15);
 }
 
 
@@ -138,9 +138,7 @@ void add_to_freelist(freelist_t* block) {
 
 // Remove a header's block from the freelist using the DLL
 void remove_from_freelist(header_t* hdr) {
-  // int bin_idx = get_bin_index(get_size(hdr));
   freelist_t** bin_start = get_bin_ptr(get_size(hdr));
-  // int bin_idx = get_bin_index(get_size(hdr));
   freelist_t* freelist_block = freelist_from_header(hdr);
   freelist_t* previous_free_block = freelist_block->prev;
   freelist_t* next_free_block = freelist_block->next;
@@ -154,12 +152,10 @@ void remove_from_freelist(header_t* hdr) {
 
   } else if (previous_free_block == NULL && next_free_block != NULL) {
     *bin_start = next_free_block;
-    // ranged_bins[bin_idx] = next_free_block;
     next_free_block->prev = NULL;
 
   } else if (previous_free_block == NULL && next_free_block == NULL) {
     *bin_start = NULL;
-    // ranged_bins[bin_idx] = NULL;
   }
 
   freelist_block->next = NULL;
@@ -184,7 +180,6 @@ void split_block(header_t* block_hdr, size_t requested_size) {
 
   // add excess to freelist
   freelist_t* excess_freelist_block = (void*)((char*)excess_hdr + HEADER_T_SIZE);
-  // int excess_bin_idx = get_bin_index(excess_size);
   add_to_freelist(excess_freelist_block);
 
   // update size of original block
@@ -279,7 +274,6 @@ void* my_malloc(size_t size) {
   }
 
   size_t aligned_size = ALIGN(size + HEADER_T_SIZE);
-  int expected_bin_idx = get_bin_index(aligned_size);
   freelist_t* expected_bin = *get_bin_ptr(aligned_size);
 
   int fixed_bin_idx = 0;
@@ -288,26 +282,21 @@ void* my_malloc(size_t size) {
   if (aligned_size <= FIXED_BIN_MAX_SIZE) {
     fixed_bin_idx = get_bin_index(aligned_size);
   } else {
-    ranged_bin_idx = get_bin_index(aligned_size);
     fixed_bin_idx = NUM_FIXED_BINS; // we won't search the fixed bins
+    ranged_bin_idx = get_bin_index(aligned_size);
   }
 
 
   // 1. Check FIXED_BIN for block to allocate
-  while (fixed_bin_idx < NUM_FIXED_BINS) {
-      freelist_t* freelist_block = fixed_bins[fixed_bin_idx];
+  if ((fixed_bin_idx < NUM_FIXED_BINS) && (fixed_bins[fixed_bin_idx] != NULL)) {
+    freelist_t* freelist_block = fixed_bins[fixed_bin_idx];
+    // For fixed bins, we never split or coalesce
+    header_t* curr_header = get_header(freelist_block);
+    remove_from_freelist(curr_header);
 
-      if (freelist_block != NULL) {
-        // For fixed bins, we never split or coalesce
-        header_t* curr_header = get_header(freelist_block);
-        remove_from_freelist(curr_header);
-
-        set_used_bit(curr_header, 1);
-        return (void*)freelist_block;
-      }
-
-      fixed_bin_idx++;
-    }
+    set_used_bit(curr_header, 1);
+    return (void*)freelist_block;
+  }
 
   // 2. Check RANGED_BIN for block to allocate
   while (ranged_bin_idx < NUM_RANGED_BINS) { // UPDATE
@@ -376,17 +365,17 @@ void my_free(void* ptr) {
   // skip coalescing for small blocks
   // if (size > FIXED_BIN_MAX_SIZE) {
     // Right coalesce
-    header_t* next_hdr = get_next_block(hdr);
-    if ((next_hdr != NULL) && (hdr != last_sbrk_block) &&
-        (!check_used_bit(next_hdr))) {
-      coalesced_hdr = coalesce(hdr, 1);  // 1: remove right block
-    }
+  header_t* next_hdr = get_next_block(hdr);
+  if ((next_hdr != NULL) && (hdr != last_sbrk_block) &&
+      (!check_used_bit(next_hdr))) {
+    coalesced_hdr = coalesce(hdr, 1);  // 1: remove right block
+  }
 
-    // Left coalesce
-    header_t* prev_hdr = coalesced_hdr->prev;
-    if ((prev_hdr != NULL) && (!check_used_bit(prev_hdr))) {
-      coalesced_hdr = coalesce(prev_hdr, 0); // 0: remove left block
-    }
+  // Left coalesce
+  header_t* prev_hdr = coalesced_hdr->prev;
+  if ((prev_hdr != NULL) && (!check_used_bit(prev_hdr))) {
+    coalesced_hdr = coalesce(prev_hdr, 0); // 0: remove left block
+  }
   // }
 
   // add (potentially) coalesced block back to freelist
