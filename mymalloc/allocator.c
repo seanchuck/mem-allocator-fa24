@@ -60,6 +60,17 @@ freelist_t* fixed_bins[NUM_FIXED_BINS];
 // pointer to last block has been sbrkd
 header_t* last_sbrk_block;
 
+// large chunk to sbrk in init to prevent a bunch of tiny sbrk
+#define LARGE_CHUNK_SIZE 4096
+header_t* large_chunk;
+header_t* last_chunk;
+char* next_chunk_free;
+int chunk_remaining;
+
+// max size we are allowed to allocated from large chunk at a time
+// since large chunk should be used to service small allocations
+#define ALLOC_FROM_CHUNK_MAX_SIZE 64
+
 // -- - -- -- - -- -- - -- POINTER FUNCTIONS -- -- -- - - -- -- - -- - -- -
 
 // Toggle a block header's used bit:
@@ -252,7 +263,18 @@ int my_init() {
     fixed_bins[i] = NULL;
   }
 
-  last_sbrk_block = NULL;
+  int aligned_size = ALIGN(LARGE_CHUNK_SIZE);
+  large_chunk = (header_t*) mem_sbrk(aligned_size);
+  if (large_chunk == (void*)-1) {
+    return -1;
+  }
+  large_chunk->prev = NULL;
+  large_chunk->size = aligned_size;
+
+  next_chunk_free = (char*) large_chunk;
+  chunk_remaining = LARGE_CHUNK_SIZE;
+  last_sbrk_block = large_chunk;
+
   return 0;
 }
 
@@ -286,7 +308,6 @@ void* my_malloc(size_t size) {
     ranged_bin_idx = get_bin_index(aligned_size);
   }
 
-
   // 1. Check FIXED_BIN for block to allocate
   if ((fixed_bin_idx < NUM_FIXED_BINS) && (fixed_bins[fixed_bin_idx] != NULL)) {
     freelist_t* freelist_block = fixed_bins[fixed_bin_idx];
@@ -297,6 +318,7 @@ void* my_malloc(size_t size) {
     set_used_bit(curr_header, 1);
     return (void*)freelist_block;
   }
+
 
   // 2. Check RANGED_BIN for block to allocate
   while (ranged_bin_idx < NUM_RANGED_BINS) { // UPDATE
@@ -325,9 +347,22 @@ void* my_malloc(size_t size) {
     ranged_bin_idx++;
   }
 
+  // 3. Chip from large block! TODO: allocate another if used?
+  if ((aligned_size <= ALLOC_FROM_CHUNK_MAX_SIZE) && (aligned_size <= chunk_remaining)) {
+      header_t* chunk = (header_t*)next_chunk_free;
+      chunk->size = aligned_size;
+      chunk->prev = last_chunk;
 
-  // 3. SBRK from heap to allocate new block, if nothing found in freelist bins
-  if (aligned_size <=  FIXED_BIN_MAX_SIZE)
+      // Update tracking pointers and sizes
+      last_chunk = chunk;
+      next_chunk_free += aligned_size; // Move to the next free position
+      chunk_remaining -= aligned_size; // Reduce the available space
+
+      return (void*)freelist_from_header(chunk);
+  }
+
+  // 4. SBRK from heap to allocate new block, if nothing found in freelist bins
+  if (aligned_size <= FIXED_BIN_MAX_SIZE)
     // for small blocks, we have fixed pow 2 sizes
     aligned_size = round_up_multiple_of_16(aligned_size);
 
