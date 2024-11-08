@@ -32,13 +32,15 @@
 
 // -- - -- -- - -- -- - -- DEFINITIONS -- -- -- - - -- -- - -- - -- -
 #define HEADER_T_SIZE ALIGN(sizeof(header_t))
+#define MAX_ITERS 100
+
 #define NUM_RANGED_BINS 32
 #define NUM_FIXED_BINS 8
 #define FIXED_BIN_MAX_SIZE (0x10 * NUM_FIXED_BINS)
 
 // Idea: make this as large as possible without sign. affecting mem utilization for traces
 #define SMALL_SBRK_THRESHOLD 128 // the number of bytes considered a "small" sbrk
-#define SMALL_SBRK_SIZE 4096*2 // the number of bytes to allocate on a small sbrk
+#define BULK_SBRK_SIZE 4096*2 // the number of bytes to allocate on a small sbrk
 
 // doubly-linked node item representing a block in the binned freelist
 typedef struct freelist_t {
@@ -53,6 +55,10 @@ typedef struct header_t {
   struct header_t* prev; // points to previous header in physical memory
 } header_t;
 
+
+// -- - -- -- - -- -- - -- GLOBAL VARIABLES -- -- -- - - -- -- - -- - -- -
+
+// SIZE OF GLOBAL VARIABLES: 8*40 + 8 = 328
 
 // Our "binned" free list: The bins represent ranges; for example, bin index 3
 // contains blocks sizes (2^2–2^3). Object are binned by (size + HEADER_T_SIZE)
@@ -84,7 +90,6 @@ size_t round_up_multiple_of_16(size_t size) {
 
   return (size + 15) & ~((size_t)15);
 }
-
 
 // gets the bin index for a particular size
 // Note: ensure you index into the appropriate bin (fixed or ranged)
@@ -229,54 +234,31 @@ header_t* coalesce(header_t* left_hdr, int coalesce_right) {
  * Requires: total_size is a multiple of aligned_chunk_size
  */
 void divide_sbrk_block(void *ptr, size_t total_size, size_t aligned_chunk_size) {
-  // printf("\nsize: %zu\n", aligned_chunk_size);
   size_t offset = 0;
   header_t *prev_hdr = NULL;
   header_t *chunk_hdr;
   freelist_t *chunk_free;
 
   while (offset < total_size) {
-    // printf("we chillling\n");
     // create a new chunk
-    size_t remaining_size = total_size - offset;
     chunk_hdr = (header_t*)((char*)ptr + offset);
     chunk_free = freelist_from_header(chunk_hdr);
-    // printf("Remaining Size: %zu, Offset: %zu, Chunk Header: %p\n", remaining_size, offset, (void*)chunk_hdr);
 
-    if (remaining_size >= aligned_chunk_size) {
-      // create a chunk_size block
-      // Annotate header for the chunk
-      chunk_hdr->size = aligned_chunk_size;
-      chunk_hdr->prev = prev_hdr;
+    // create a chunk_size block
+    // Annotate header for the chunk
+    chunk_hdr->size = aligned_chunk_size;
+    chunk_hdr->prev = prev_hdr;
 
-      // Add to freelist
-      add_to_freelist(chunk_free);
+    // Add to freelist
+    add_to_freelist(chunk_free);
 
-      prev_hdr = chunk_hdr;
-      offset += aligned_chunk_size;
-    }
-    // } else {
-    //   // printf("in smalll space\n");
-    // //   // not enough space to create a full chunk_size block
-    // //   // Set up the last chunk's header with the actual remaining size
-    //   chunk_hdr->size = remaining_size;
-    //   chunk_hdr->prev = prev_hdr;
-
-    // //   // Add this last block to the freelist
-    //   add_to_freelist(chunk_free);
-    //   break;
-    // }
+    prev_hdr = chunk_hdr;
+    offset += aligned_chunk_size;
   }
   last_sbrk_block = chunk_hdr;
-  // printf("\nmhmm\n");
-  // printf("%p\n", get_next_block(last_sbrk_block));
-  // printf("%p\n", mem_heap_hi() + 1);
-  // printf("leaving\n");
 }
 
-
 // -- - -- -- - -- -- - -- MY_MEMLIB IMPLEMENTATION -- -- -- - - -- -- - -- - -- -
-
 
 // int counter = 0;
 int my_check() {
@@ -356,12 +338,17 @@ void* my_malloc(size_t size) {
   // 2. Check RANGED_BIN for block to allocate
   while (ranged_bin_idx < NUM_RANGED_BINS) { // UPDATE
     freelist_t* freelist_block = ranged_bins[ranged_bin_idx];
+    int num_iters = 0;
 
     // iterate until we find an appropriate bin or hit the end of the ranged list
-    while ((freelist_block != NULL) && ((get_size(get_header(freelist_block))) <= aligned_size))
-      freelist_block = freelist_block->next;
+    for (; num_iters < MAX_ITERS; num_iters++) {
+      if ((freelist_block != NULL) && ((get_size(get_header(freelist_block))) <= aligned_size))
+        freelist_block = freelist_block->next;
+      else
+        break;
+    }
 
-    if (freelist_block != NULL) {
+    if (num_iters < MAX_ITERS && freelist_block != NULL) {
       header_t* curr_header = get_header(freelist_block);
       size_t excess_size = get_size(curr_header) - aligned_size;
 
@@ -382,20 +369,17 @@ void* my_malloc(size_t size) {
 
 
   // 3. SBRK from heap to allocate new block, if nothing found in freelist bins
-
   size_t small_aligned_size = 0;
   if (aligned_size <= SMALL_SBRK_THRESHOLD) {
     // solve many small sbrks by just doing a single large one instead to amortize cost
     small_aligned_size = aligned_size;
     // make the aligned_size a multiple of small_aligned_size
-    aligned_size = SMALL_SBRK_SIZE;
+    aligned_size = BULK_SBRK_SIZE;
     aligned_size = ((aligned_size + small_aligned_size - 1) / small_aligned_size) * small_aligned_size;
-
+  } else if (aligned_size <= FIXED_BIN_MAX_SIZE) {
+    // for small blocks, we have fixed pow 2 sizes
+    aligned_size = round_up_multiple_of_16(aligned_size);
   }
-  // } else if (aligned_size <= FIXED_BIN_MAX_SIZE) {
-  //   // for small blocks, we have fixed pow 2 sizes
-  //   aligned_size = round_up_multiple_of_16(aligned_size);
-  // }
 
   void *ptr = mem_sbrk(aligned_size);
   if (ptr == (void*)-1) {
