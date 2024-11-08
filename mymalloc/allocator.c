@@ -36,6 +36,10 @@
 #define NUM_FIXED_BINS 8
 #define FIXED_BIN_MAX_SIZE (0x10 * NUM_FIXED_BINS)
 
+// Idea: make this as large as possible without sign. affecting mem utilization for traces
+#define SMALL_SBRK_THRESHOLD 128 // the number of bytes considered a "small" sbrk
+#define SMALL_SBRK_SIZE 4096*2 // the number of bytes to allocate on a small sbrk
+
 // doubly-linked node item representing a block in the binned freelist
 typedef struct freelist_t {
   struct freelist_t* next;
@@ -59,17 +63,6 @@ freelist_t* fixed_bins[NUM_FIXED_BINS];
 
 // pointer to last block has been sbrkd
 header_t* last_sbrk_block;
-
-// large chunk to sbrk in init to prevent a bunch of tiny sbrk
-#define LARGE_CHUNK_SIZE 4096
-header_t* large_chunk;
-header_t* last_chunk;
-char* next_chunk_free;
-int chunk_remaining;
-
-// max size we are allowed to allocated from large chunk at a time
-// since large chunk should be used to service small allocations
-#define ALLOC_FROM_CHUNK_MAX_SIZE 64
 
 // -- - -- -- - -- -- - -- POINTER FUNCTIONS -- -- -- - - -- -- - -- - -- -
 
@@ -97,7 +90,7 @@ size_t round_up_multiple_of_16(size_t size) {
 // Note: ensure you index into the appropriate bin (fixed or ranged)
 int get_bin_index(size_t aligned_size) {
   if (aligned_size <= FIXED_BIN_MAX_SIZE)
-    return aligned_size / 0x10 - 1; // divide by 16
+    return (aligned_size / 16) - 1; // divide by 16
   else
     return 31 - __builtin_clz(aligned_size);
 }
@@ -229,6 +222,58 @@ header_t* coalesce(header_t* left_hdr, int coalesce_right) {
   return left_hdr;
 }
 
+/**
+ * Divides memory of total size into chunks of size chunk_size and adds to the freelist.
+ * Sets last divided chunk as last_sbrk_block.
+ * 
+ * Requires: total_size is a multiple of aligned_chunk_size
+ */
+void divide_sbrk_block(void *ptr, size_t total_size, size_t aligned_chunk_size) {
+  // printf("\nsize: %zu\n", aligned_chunk_size);
+  size_t offset = 0;
+  header_t *prev_hdr = NULL;
+  header_t *chunk_hdr;
+  freelist_t *chunk_free;
+
+  while (offset < total_size) {
+    // printf("we chillling\n");
+    // create a new chunk
+    size_t remaining_size = total_size - offset;
+    chunk_hdr = (header_t*)((char*)ptr + offset);
+    chunk_free = freelist_from_header(chunk_hdr);
+    // printf("Remaining Size: %zu, Offset: %zu, Chunk Header: %p\n", remaining_size, offset, (void*)chunk_hdr);
+
+    if (remaining_size >= aligned_chunk_size) {
+      // create a chunk_size block
+      // Annotate header for the chunk
+      chunk_hdr->size = aligned_chunk_size;
+      chunk_hdr->prev = prev_hdr;
+
+      // Add to freelist
+      add_to_freelist(chunk_free);
+
+      prev_hdr = chunk_hdr;
+      offset += aligned_chunk_size;
+    }
+    // } else {
+    //   // printf("in smalll space\n");
+    // //   // not enough space to create a full chunk_size block
+    // //   // Set up the last chunk's header with the actual remaining size
+    //   chunk_hdr->size = remaining_size;
+    //   chunk_hdr->prev = prev_hdr;
+
+    // //   // Add this last block to the freelist
+    //   add_to_freelist(chunk_free);
+    //   break;
+    // }
+  }
+  last_sbrk_block = chunk_hdr;
+  // printf("\nmhmm\n");
+  // printf("%p\n", get_next_block(last_sbrk_block));
+  // printf("%p\n", mem_heap_hi() + 1);
+  // printf("leaving\n");
+}
+
 
 // -- - -- -- - -- -- - -- MY_MEMLIB IMPLEMENTATION -- -- -- - - -- -- - -- - -- -
 
@@ -263,18 +308,7 @@ int my_init() {
     fixed_bins[i] = NULL;
   }
 
-  int aligned_size = ALIGN(LARGE_CHUNK_SIZE);
-  large_chunk = (header_t*) mem_sbrk(aligned_size);
-  if (large_chunk == (void*)-1) {
-    return -1;
-  }
-  large_chunk->prev = NULL;
-  large_chunk->size = aligned_size;
-
-  next_chunk_free = (char*) large_chunk;
-  chunk_remaining = LARGE_CHUNK_SIZE;
-  last_sbrk_block = large_chunk;
-
+  last_sbrk_block = NULL;
   return 0;
 }
 
@@ -319,7 +353,6 @@ void* my_malloc(size_t size) {
     return (void*)freelist_block;
   }
 
-
   // 2. Check RANGED_BIN for block to allocate
   while (ranged_bin_idx < NUM_RANGED_BINS) { // UPDATE
     freelist_t* freelist_block = ranged_bins[ranged_bin_idx];
@@ -347,37 +380,44 @@ void* my_malloc(size_t size) {
     ranged_bin_idx++;
   }
 
-  // 3. Chip from large block! TODO: allocate another if used?
-  if ((aligned_size <= ALLOC_FROM_CHUNK_MAX_SIZE) && (aligned_size <= chunk_remaining)) {
-      header_t* chunk = (header_t*)next_chunk_free;
-      chunk->size = aligned_size;
-      chunk->prev = last_chunk;
 
-      // Update tracking pointers and sizes
-      last_chunk = chunk;
-      next_chunk_free += aligned_size; // Move to the next free position
-      chunk_remaining -= aligned_size; // Reduce the available space
+  // 3. SBRK from heap to allocate new block, if nothing found in freelist bins
 
-      return (void*)freelist_from_header(chunk);
+  size_t small_aligned_size = 0;
+  if (aligned_size <= SMALL_SBRK_THRESHOLD) {
+    // solve many small sbrks by just doing a single large one instead to amortize cost
+    small_aligned_size = aligned_size;
+    // make the aligned_size a multiple of small_aligned_size
+    aligned_size = SMALL_SBRK_SIZE;
+    aligned_size = ((aligned_size + small_aligned_size - 1) / small_aligned_size) * small_aligned_size;
+
   }
-
-  // 4. SBRK from heap to allocate new block, if nothing found in freelist bins
-  if (aligned_size <= FIXED_BIN_MAX_SIZE)
-    // for small blocks, we have fixed pow 2 sizes
-    aligned_size = round_up_multiple_of_16(aligned_size);
+  // } else if (aligned_size <= FIXED_BIN_MAX_SIZE) {
+  //   // for small blocks, we have fixed pow 2 sizes
+  //   aligned_size = round_up_multiple_of_16(aligned_size);
+  // }
 
   void *ptr = mem_sbrk(aligned_size);
   if (ptr == (void*)-1) {
     return NULL;
   } else {
     header_t* sbrk_block = (header_t*)ptr;
-
-    sbrk_block->size = aligned_size;
-    set_used_bit(sbrk_block, 1);
-
-    // set the last allocated block pointer
     sbrk_block->prev = last_sbrk_block;
-    last_sbrk_block = sbrk_block;
+
+    if (small_aligned_size != 0) {
+      // small block allocation: divide into many chunks of chunk_size
+      sbrk_block->size = small_aligned_size;
+      set_used_bit(sbrk_block, 1);
+
+      // sets last_sbrk_block appropriately
+      divide_sbrk_block((void*)get_next_block(sbrk_block), aligned_size - small_aligned_size, small_aligned_size);
+      get_next_block(sbrk_block)->prev = sbrk_block; // connect prev pointer from divided blocks
+    } else {
+      // typical allocation
+      sbrk_block->size = aligned_size;
+      set_used_bit(sbrk_block, 1);
+      last_sbrk_block = sbrk_block;
+    }
 
     return (void*)((char*)sbrk_block + HEADER_T_SIZE);
   }
